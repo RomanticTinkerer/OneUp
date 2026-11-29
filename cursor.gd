@@ -4,6 +4,7 @@ extends Node2D
 
 const Maths := preload("res://math.gd")
 const GLYPH_SCENE := preload("res://glyph.tscn")
+const BOLD := preload("res://fonts/LiberationSerif-Bold.ttf")
 const BUMP_MIN_SPEED: float = 1200.0
 ## Size next to a glyph. Small enough to read as a cursor.
 const SIGN_SCALE: float = 0.6
@@ -32,9 +33,7 @@ func _ready() -> void:
 	# A dark rim instead of the glyph's white one, so the sign stands out over a white digit.
 	sign_label.add_theme_color_override("font_outline_color", Color(0.03, 0.03, 0.06, 0.95))
 	sign_label.add_theme_constant_override("outline_size", 10)
-	var bold := FontVariation.new()  # gives back the weight the white rim added
-	bold.variation_embolden = 0.6
-	sign_label.add_theme_font_override("font", bold)
+	sign_label.add_theme_font_override("font", BOLD)  # gives back the weight the white rim added
 	add_child(_sign)
 	if is_inside_tree():
 		_settings_node = get_node_or_null("/root/Settings")

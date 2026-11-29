@@ -142,7 +142,7 @@ func _update_glyph_size() -> void:
 	var sz: float = 1.0
 	if is_instance_valid(_settings_node):
 		sz = float(_settings_node.get_value("glyph_size", 1.0))
-	var font_sz: int = int(48.0 * sz)
+	var font_sz: int = int(52.0 * sz)
 	label.add_theme_font_size_override("font_size", font_sz)
 	radius = clampf(36.0 * sz, 24.0, 72.0)
 
