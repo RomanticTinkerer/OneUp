@@ -46,6 +46,7 @@ Each canvas saves itself every 60 seconds and whenever you pause or quit. On Lin
 | Drag empty space, right/middle drag, or WASD | pan |
 | Ctrl + scroll (or `+` to zoom in) | zoom |
 | Esc | pause, settings, save |
+| F11 or Alt+Enter | toggle fullscreen |
 
 A dim line in the bottom-left corner shows what you can do right now.
 

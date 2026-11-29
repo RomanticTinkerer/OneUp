@@ -14,6 +14,7 @@ var _data = null
 var _root: Control
 var _age_label: Label
 var _ops_box: VBoxContainer
+var _fullscreen: CheckButton
 
 ## Call before or after add_child. No argument means global settings only.
 func open(save_data = null) -> void:
@@ -22,6 +23,7 @@ func open(save_data = null) -> void:
 		_build()
 
 func _ready() -> void:
+	Settings.changed.connect(_on_setting_changed)
 	_build()
 
 func _build() -> void:
@@ -105,6 +107,7 @@ func _build() -> void:
 	_check(col, "Sound", "sound")
 	_check(col, "Reduce motion", "reduce_motion")
 	_check(col, "Use system cursor", "system_cursor")
+	_fullscreen = _check(col, "Fullscreen", "fullscreen")
 
 	if _data is Dictionary:
 		if not (_data.get("ops") is Array):
@@ -129,6 +132,11 @@ func _build() -> void:
 		col.add_child(_ops_box)
 		_build_ops()
 
+## F11 can flip fullscreen while this is open, so the switch has to follow.
+func _on_setting_changed(key: String) -> void:
+	if key == "fullscreen":
+		_fullscreen.set_pressed_no_signal(bool(Settings.get_value(key)))
+
 func _close() -> void:
 	closed.emit()
 	queue_free()
@@ -147,12 +155,13 @@ func _section(col: VBoxContainer, text: String) -> void:
 	l.add_theme_font_size_override("font_size", 34)
 	col.add_child(l)
 
-func _check(col: VBoxContainer, text: String, key: String) -> void:
+func _check(col: VBoxContainer, text: String, key: String) -> CheckButton:
 	var c := CheckButton.new()
 	c.text = text
 	c.button_pressed = bool(Settings.get_value(key))
 	c.toggled.connect(func(on: bool) -> void: Settings.set_value(key, on))
 	col.add_child(c)
+	return c
 
 func _update_age_label() -> void:
 	var age := int(_data.get("age", 3))

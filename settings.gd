@@ -10,6 +10,7 @@ const DEFAULTS := {
 	"sound": true,
 	"reduce_motion": false,
 	"system_cursor": false,
+	"fullscreen": false,
 }
 
 signal changed(key: String)
@@ -19,6 +20,24 @@ var _ui_theme: Theme
 
 func _ready() -> void:
 	_cfg.load(PATH)  # no file yet just means defaults
+	if get_value("fullscreen"):  # off: leave the window as it was started
+		_apply_fullscreen()
+
+## F11 or Alt+Enter flips fullscreen on every screen. popup_dialog sends F11 from
+## dialogs here too, because their keys don't reach the main window.
+func _input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key == null or not key.pressed:
+		return
+	if key.keycode == KEY_F11 or (key.alt_pressed and key.keycode == KEY_ENTER):
+		get_viewport().set_input_as_handled()  # or Alt+Enter would also press Enter
+		if not key.echo:
+			set_value("fullscreen", not get_value("fullscreen"))
+
+# ponytail: leaving fullscreen through the window manager isn't synced back, so the
+# next F11 only catches the setting up. Watch the window mode if that bites.
+func _apply_fullscreen() -> void:
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if get_value("fullscreen") else DisplayServer.WINDOW_MODE_WINDOWED)
 
 func get_value(key: String, default = null):
 	if _cfg.has_section_key("settings", key):
@@ -28,6 +47,8 @@ func get_value(key: String, default = null):
 func set_value(key: String, value) -> void:
 	_cfg.set_value("settings", key, value)
 	_cfg.save(PATH)
+	if key == "fullscreen":
+		_apply_fullscreen()
 	changed.emit(key)
 
 ## Shows a ConfirmationDialog in the menu style, with big buttons. It frees itself.
@@ -35,6 +56,9 @@ func popup_dialog(parent: Node, dlg: ConfirmationDialog) -> void:
 	dlg.theme = ui_theme()
 	dlg.confirmed.connect(dlg.queue_free)
 	dlg.canceled.connect(dlg.queue_free)
+	dlg.window_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventKey and e.keycode == KEY_F11:  # Alt+Enter would also confirm the dialog
+			_input(e))
 	parent.add_child(dlg)
 	dlg.popup_centered()
 

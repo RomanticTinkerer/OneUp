@@ -49,6 +49,9 @@ func _run() -> void:
 	await _click(_button("7", _overlay("age")))
 	var dlg := _dialog("Name")
 	_check(dlg != null, "picking an age asks for a name")
+	await _key(KEY_F11)
+	_check(_settings.get_value("fullscreen") == true and _dialog("Name") == dlg, "F11 works over a dialog")
+	await _key(KEY_F11)
 	await _type_name(dlg, NAME)
 	await _click(dlg.get_ok_button())
 	await _frames(5)
@@ -72,6 +75,11 @@ func _run() -> void:
 	camera.zoom = Vector2(1.5, 1.5)
 	await _frames(2)
 	var made := _glyphs()
+	await _key(KEY_3, "3".unicode_at(0))
+	await _key(KEY_ENTER, 0, true)
+	_check(_settings.get_value("fullscreen") == true and _glyphs() == made, "Alt+Enter on the canvas doesn't also spawn")
+	await _key(KEY_F11)
+	await _key(KEY_ESCAPE)  # drops the typed 3
 	await _key(KEY_ESCAPE)
 	_check(hud.is_pause_menu_open(), "Esc opens the pause menu")
 	_check(_file().get("glyphs", []).size() == 2, "pausing saves")
@@ -210,6 +218,15 @@ func _run() -> void:
 	_check(panel != null and _button("Sound", panel) != null, "global settings open")
 	_check(_button("Change", panel) == null and _button("+", panel) == null, "no canvas section without a canvas")
 	_check(not _button("Sound", panel).button_pressed, "Sound is still off")
+	var full := _button("Fullscreen", panel)
+	_check(_settings.get_value("fullscreen") == false, "Fullscreen is off by default")
+	await _click(full)
+	_check(_settings.get_value("fullscreen") == true and full.button_pressed, "Fullscreen switches on")
+	await _key(KEY_F11)
+	_check(_settings.get_value("fullscreen") == false and not full.button_pressed, "F11 turns it off and the switch follows")
+	await _key(KEY_ENTER, 0, true)
+	_check(_settings.get_value("fullscreen") == true and full.button_pressed, "Alt+Enter turns it on")
+	await _key(KEY_F11)
 	await _click(_button("Close", panel))
 	_check(_overlay("settings") == null, "Close works")
 
@@ -341,12 +358,13 @@ func _click_at(pos: Vector2) -> void:
 		await process_frame
 	await _frames(2)
 
-func _key(code: int, unicode: int = 0) -> void:
+func _key(code: int, unicode: int = 0, alt := false) -> void:
 	for down in [true, false]:
 		var ev := InputEventKey.new()
 		ev.keycode = code
 		ev.physical_keycode = code
 		ev.unicode = unicode if down else 0
+		ev.alt_pressed = alt
 		ev.pressed = down
 		root.push_input(ev, true)
 	await _frames(2)
