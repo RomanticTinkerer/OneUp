@@ -16,7 +16,11 @@ The dark void and glowing numbers are a nod to Alan Becker's "Animation vs. Math
 
 Your cursor is the operator you picked, so scrolling turns it from `+` into `×` and back. Numbers from 1 to 10 pulse their own value (a `3` beats three times, then rests), so you can count along.
 
-## Run it
+## Download
+
+Grab the Linux or Windows file from the [latest release](https://github.com/RomanticTinkerer/OneUp/releases/latest). Each one is a single file, so there's nothing to install. Both are for 64-bit Intel and AMD computers. On Linux, run `chmod +x OneUp-v1.0-linux.x86_64` first. Windows may warn you because the `.exe` isn't signed: click "More info", then "Run anyway".
+
+## Run it from source
 
 You need Godot 4.7 or newer.
 
@@ -52,6 +56,16 @@ Each canvas saves itself every 60 seconds and whenever you pause or quit. On Lin
 | F11 or Alt+Enter | toggle fullscreen |
 
 A dim line in the bottom-left corner shows what you can do right now.
+
+## Build
+
+With Godot's export templates installed:
+
+```
+mkdir -p build
+godot --headless --path . --export-release Linux
+godot --headless --path . --export-release Windows
+```
 
 ## Checks
 
