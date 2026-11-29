@@ -1,0 +1,291 @@
+extends SceneTree
+## Headless interaction test: drives main.tscn with real input events.
+## godot --headless --path . --script res://tests/check_sandbox.gd
+
+var _main: Node2D
+var _cursor: Node2D
+var _mouse := Vector2.ZERO  # viewport coords
+var _held_mask := 0
+var _fails := 0
+
+func _initialize() -> void:
+	_run()
+
+func _run() -> void:
+	Engine.max_fps = 60  # keeps process and physics frames roughly in step
+	# A script error stops the coroutine, so never hang forever.
+	create_timer(60.0).timeout.connect(func():
+		print("FAIL timeout (see script errors above)")
+		quit(1))
+	await process_frame
+	root.size = Vector2i(1280, 720)  # headless starts at 64×64, which scales mouse positions
+	await _frames(2)
+
+	var settings := _autoload("Settings", "res://settings.gd")
+	settings.set("_cfg", ConfigFile.new())  # defaults, ignore the user's settings (never written)
+	var save := _autoload("Save", "res://save.gd")
+	save.set("current_id", "")  # empty id = nothing is ever saved
+	save.set("current", {})
+
+	_main = load("res://main.tscn").instantiate()
+	root.add_child(_main)
+	_cursor = _main.get_node("Cursor")
+	await _frames(5)
+
+	# Bumping is only wanted in case 10. Elsewhere the test teleports the mouse.
+	_cursor.set_physics_process(false)
+
+	print("1. start state")
+	_check(_texts() == ["1"], "one glyph '1'", _dump())
+
+	print("2. ctrl+drag copies")
+	await _drag(Vector2.ZERO, Vector2(300, 150), false, true)
+	_check(_texts() == ["1", "1"] and _at(Vector2.ZERO) == "1" and _at(Vector2(300, 150)) == "1",
+		"two '1' glyphs, original stayed", _dump())
+
+	print("3. type 3 + Enter")
+	await _type("3", Vector2(-300, -150))
+	_check(_texts() == ["1", "1", "3"] and _at(Vector2(-300, -150)) == "3", "'3' spawned at the cursor", _dump())
+
+	print("4. merge with wheel op")
+	await _reset()
+	await _type("1", Vector2.ZERO)
+	await _type("3", Vector2(300, 150))
+	await _scroll_to("+")
+	await _drag(Vector2(300, 150), Vector2.ZERO)
+	_check(_texts() == ["4"], "3 dropped on 1 with + gives one '4'", _dump())
+
+	print("5. split 8 with × and merge back")
+	await _reset()
+	await _type("8", Vector2.ZERO)
+	await _scroll_to("×")
+	await _press(Vector2.ZERO, MOUSE_BUTTON_LEFT, true)
+	_check(_row() == ["4", "×", "2"], "shift+press gives row 4 × 2", _dump())
+	await _move(Vector2(200, 200))
+	_check(_at(Vector2(200, 200)) == "2", "the '2' is held and follows the mouse", _dump())
+	await _scroll_to("+")  # the row's × must win over the wheel
+	var four := _pos_of("4")
+	await _move(four)
+	await _release(four)
+	_check(_texts() == ["8"], "2 dropped back on 4 gives only '8'", _dump())
+
+	print("6. neighbour order under −")
+	await _reset()
+	await _type("5", Vector2.ZERO)
+	await _scroll_to("−")
+	await _press(Vector2.ZERO, MOUSE_BUTTON_LEFT, true)
+	var held_at := _pos_of("1")
+	await _move(held_at)
+	await _release(held_at)
+	_check(_row() == ["6", "−", "1"], "split gives row 6 − 1", _dump())
+	await _scroll_to("+")
+	await _drag(_pos_of("6"), _pos_of("1"))
+	_check(_texts() == ["5"], "6 dragged onto 1 gives '5' (not -5)", _dump())
+
+	print("7. row eval")
+	await _reset()
+	await _build_row(["1", "+", "2", "×", "3", "="])
+	var eq := _pos_of("=")
+	_check(_row() == ["1", "+", "2", "×", "3", "=", "7"], "1 + 2 × 3 = shows 7", _dump())
+	var seven := _pos_of("7")
+	_check(seven.x > eq.x and absf(seven.y - eq.y) < 5.0, "'7' is right of '='", _dump())
+
+	print("8. divide by zero")
+	await _reset()
+	await _build_row(["1", "÷", "0", "="])
+	await _frames(10)
+	_check(_row() == ["1", "÷", "0", "="], "no answer glyph, row intact", _dump())
+	await _type("2", Vector2(0, 200))
+	_check(_at(Vector2(0, 200)) == "2", "still responds to input", _dump())
+
+	print("9. right click removes")
+	await _reset()
+	await _type("5", Vector2.ZERO)
+	await _type("7", Vector2(300, 0))
+	await _move(Vector2.ZERO)
+	await _press(Vector2.ZERO, MOUSE_BUTTON_RIGHT)
+	await _release(Vector2.ZERO, MOUSE_BUTTON_RIGHT)
+	_check(_texts() == ["7"], "right click removed only the '5'", _dump())
+
+	print("10. cursor bumping")
+	await _reset()
+	await _type("5", Vector2.ZERO)
+	var five: Node2D = _glyphs()[0]
+	await _park_cursor(Vector2(-200, 0))
+	var moved := 0.0
+	for x in range(-196, 1, 4):  # 4 px per physics frame, about 240 px/s
+		_motion(Vector2(x, 0))
+		await physics_frame
+		moved = maxf(moved, five.global_position.length())
+	for i in 60:
+		await physics_frame
+		moved = maxf(moved, five.global_position.length())
+	_check(moved < 0.5, "slow approach leaves the glyph still", "moved %.2f px" % moved)
+	# Control: proves the check above can fail, and that bumping still works.
+	five.global_position = Vector2.ZERO
+	five.velocity = Vector2.ZERO
+	await _park_cursor(Vector2(-200, 0))
+	_motion(Vector2(200, 0))
+	moved = 0.0
+	for i in 60:
+		await physics_frame
+		moved = maxf(moved, five.global_position.length())
+	_check(moved > 5.0, "fast swing still bumps the glyph", "moved %.2f px" % moved)
+
+	print("all good" if _fails == 0 else "check_sandbox: %d failed" % _fails)
+	quit(1 if _fails > 0 else 0)
+
+# --- setup and reading state ---
+
+func _autoload(node_name: String, path: String) -> Node:
+	var n := root.get_node_or_null(node_name)
+	if n == null:
+		n = load(path).new()
+		n.name = node_name
+		root.add_child(n)
+	return n
+
+func _check(ok: bool, msg: String, detail: String) -> void:
+	if ok:
+		print("  ok   ", msg)
+	else:
+		_fails += 1
+		print("  FAIL ", msg, "  [got: ", detail, "]")
+
+func _glyphs() -> Array:
+	return _main.get_node("Glyphs").get_children().filter(func(g): return not g.is_queued_for_deletion())
+
+func _texts() -> Array:
+	var out := _glyphs().map(func(g): return g.text)
+	out.sort()
+	return out
+
+## Texts from left to right.
+func _row() -> Array:
+	var list := _glyphs()
+	list.sort_custom(func(a, b): return a.global_position.x < b.global_position.x)
+	return list.map(func(g): return g.text)
+
+func _at(pos: Vector2) -> String:
+	for g in _glyphs():
+		if g.global_position.distance_to(pos) < 5.0:
+			return g.text
+	return ""
+
+func _pos_of(text: String) -> Vector2:
+	for g in _glyphs():
+		if g.text == text:
+			return g.global_position
+	return Vector2(9999, 9999)
+
+func _dump() -> String:
+	return ", ".join(_glyphs().map(func(g): return "%s@%s" % [g.text, Vector2i(g.global_position.round())]))
+
+func _reset() -> void:
+	for g in _glyphs():
+		g.queue_free()
+	await _frames(2)
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+func _park_cursor(pos: Vector2) -> void:
+	_cursor.set_physics_process(false)
+	_motion(pos)
+	_cursor.global_position = pos
+	_cursor.velocity = Vector2.ZERO
+	_cursor.set_physics_process(true)
+	for i in 10:
+		await physics_frame
+
+# --- input (all positions are world coords) ---
+
+func _screen(world: Vector2) -> Vector2:
+	return root.get_canvas_transform() * world
+
+func _motion(world: Vector2) -> void:
+	var e := InputEventMouseMotion.new()
+	var p := _screen(world)
+	e.position = p
+	e.global_position = p
+	e.relative = p - _mouse
+	e.button_mask = _held_mask
+	_mouse = p
+	_send(e)
+
+func _move(world: Vector2) -> void:
+	_motion(world)
+	await _frames(2)
+
+func _button(world: Vector2, button: MouseButton, pressed: bool, shift := false, ctrl := false) -> void:
+	var e := InputEventMouseButton.new()
+	e.position = _screen(world)
+	e.global_position = e.position
+	e.button_index = button
+	e.pressed = pressed
+	e.shift_pressed = shift
+	e.ctrl_pressed = ctrl
+	e.button_mask = _held_mask
+	_send(e)
+
+func _send(e: InputEvent) -> void:
+	Input.parse_input_event(e)
+	Input.flush_buffered_events()
+
+func _press(world: Vector2, button := MOUSE_BUTTON_LEFT, shift := false, ctrl := false) -> void:
+	await _move(world)
+	_held_mask = 1 << (button - 1)
+	_button(world, button, true, shift, ctrl)
+	await _frames(2)
+
+func _release(world: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
+	_held_mask = 0
+	_button(world, button, false)
+	await _frames(3)
+
+func _drag(from: Vector2, to: Vector2, shift := false, ctrl := false) -> void:
+	await _press(from, MOUSE_BUTTON_LEFT, shift, ctrl)
+	for i in range(1, 9):
+		_motion(from.lerp(to, i / 8.0))
+		await process_frame
+	await _frames(2)
+	await _release(to)
+
+func _key(code: Key, unicode := 0) -> void:
+	for pressed in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = code
+		e.physical_keycode = code
+		e.unicode = unicode if pressed else 0
+		e.pressed = pressed
+		_send(e)
+	await process_frame
+
+func _type(number: String, at: Vector2) -> void:
+	await _move(at)
+	for ch in number:
+		await _key(OS.find_keycode_from_string(ch), ch.unicode_at(0))
+	await _key(KEY_ENTER)
+	await _frames(2)
+
+func _scroll_to(op: String) -> void:
+	var label: Label = _main.get_node("HUD/WheelIndicator/OpLabel")
+	for i in 20:
+		if label.text == op:
+			return
+		_button(_main.get_global_mouse_position(), MOUSE_BUTTON_WHEEL_DOWN, true)
+		_button(_main.get_global_mouse_position(), MOUSE_BUTTON_WHEEL_DOWN, false)
+		await process_frame
+	_check(false, "wheel reaches " + op, label.text)
+
+## Numbers are typed, operators are scrolled to and clicked onto empty space.
+func _build_row(tokens: Array) -> void:
+	for i in tokens.size():
+		var pos := Vector2(-240 + 80 * i, 0)
+		if tokens[i].is_valid_int():
+			await _type(tokens[i], pos)
+		else:
+			await _scroll_to(tokens[i])
+			await _press(pos)
+			await _release(pos)

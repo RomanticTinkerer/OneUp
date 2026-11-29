@@ -1,0 +1,604 @@
+extends Node2D
+## Main canvas scene: camera, input, spawning, operator wheel, rows, and merging.
+
+const Maths := preload("res://math.gd")
+const GLYPH_SCENE := preload("res://glyph.tscn")
+const SETTINGS_SCENE := "res://ui/settings.tscn"
+const TITLE_SCENE := "res://ui/title.tscn"
+const CELL_W := 80.0
+
+@onready var background_material: ShaderMaterial = $BackgroundLayer/VoidBackground.material
+@onready var camera: Camera2D = $Camera2D
+@onready var glyphs_container: Node2D = $Glyphs
+@onready var cursor: Node2D = $Cursor
+@onready var hud: CanvasLayer = $HUD
+
+var available_ops: Array[String] = ["+", "−", "×", "÷", "="]
+var current_op_index: int = 0
+
+var dragged_glyph: Node2D = null
+var drag_start_mouse_pos: Vector2 = Vector2.ZERO
+var drag_start_glyph_pos: Vector2 = Vector2.ZERO
+var hovered_glyph: Node2D = null
+
+var is_panning: bool = false
+var pan_start_mouse: Vector2 = Vector2.ZERO
+var pan_start_cam_pos: Vector2 = Vector2.ZERO
+
+var typing_buffer: String = ""
+var autosave_timer: float = 0.0
+
+func _ready() -> void:
+	# Build canvas from Save.current or default
+	var save_data: Dictionary = {}
+	var save_node: Node = get_node_or_null("/root/Save")
+	if save_node != null and "current" in save_node and save_node.current is Dictionary:
+		save_data = save_node.current
+	
+	if save_data.is_empty():
+		_init_default_canvas()
+	else:
+		_load_canvas(save_data)
+	
+	_refresh_operator_wheel()
+
+	hud.resume_requested.connect(_on_resume)
+	hud.settings_requested.connect(_on_settings)
+	hud.quit_requested.connect(_on_quit_to_title)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save_state()
+
+func _process(delta: float) -> void:
+	autosave_timer += delta
+	if autosave_timer >= 60.0:
+		autosave_timer = 0.0
+		save_state()
+
+	_handle_pan_keys(delta)
+	_update_background_shader()
+	_update_hover()
+	_update_merge_preview()
+
+func _handle_pan_keys(delta: float) -> void:
+	if hud.is_pause_menu_open() or not typing_buffer.is_empty():
+		return
+	
+	var dir := Vector2.ZERO
+	if Input.is_key_pressed(KEY_A) or Input.is_action_pressed("pan_left"):
+		dir.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_action_pressed("pan_right"):
+		dir.x += 1.0
+	if Input.is_key_pressed(KEY_W) or Input.is_action_pressed("pan_up"):
+		dir.y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_action_pressed("pan_down"):
+		dir.y += 1.0
+	
+	if dir != Vector2.ZERO:
+		var speed: float = 550.0 / camera.zoom.x
+		camera.position += dir.normalized() * speed * delta
+
+func _update_background_shader() -> void:
+	if background_material != null:
+		background_material.set_shader_parameter("cam_pos", camera.position)
+		background_material.set_shader_parameter("cam_zoom", camera.zoom.x)
+		background_material.set_shader_parameter("screen_size", get_viewport_rect().size)
+
+func _update_hover() -> void:
+	var mpos: Vector2 = get_global_mouse_position()
+	var prev_hover: Node2D = hovered_glyph
+	var found: Node2D = null
+
+	if dragged_glyph == null:
+		for g in glyphs_container.get_children():
+			if not is_instance_valid(g):
+				continue
+			var r: float = g.radius if "radius" in g else 36.0
+			if g.global_position.distance_to(mpos) <= r:
+				found = g
+				break
+
+	hovered_glyph = found
+	if prev_hover != hovered_glyph:
+		if is_instance_valid(prev_hover) and "is_hovered" in prev_hover:
+			prev_hover.is_hovered = false
+		if is_instance_valid(hovered_glyph) and "is_hovered" in hovered_glyph:
+			hovered_glyph.is_hovered = true
+
+func _update_merge_preview() -> void:
+	if dragged_glyph == null or not Maths.is_number(dragged_glyph.text):
+		hud.clear_merge_preview()
+		return
+	
+	var target: Node2D = _get_merge_target(dragged_glyph)
+	if target == null:
+		hud.clear_merge_preview()
+		return
+	
+	var m: Array = _resolve_merge(dragged_glyph, target)
+	var res: Dictionary = Maths.merge(m[0], m[1], m[2])
+	if res.get("ok", false):
+		hud.show_merge_preview("%s %s %s = %s" % [m[0], m[1], m[2], res.get("text", "")])
+	else:
+		hud.clear_merge_preview()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if hud.is_pause_menu_open():
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			_on_resume()
+			get_viewport().set_input_as_handled()
+		return
+
+	# Typing digits
+	if event is InputEventKey and event.pressed and not event.echo:
+		if _handle_typing_key(event):
+			get_viewport().set_input_as_handled()
+			return
+
+	# Mouse buttons
+	if event is InputEventMouseButton:
+		_handle_mouse_button(event)
+	elif event is InputEventMouseMotion:
+		_handle_mouse_motion(event)
+
+func _handle_typing_key(event: InputEventKey) -> bool:
+	if event.keycode == KEY_ESCAPE:
+		if not typing_buffer.is_empty():
+			typing_buffer = ""
+			hud.set_typing_text("")
+			return true
+		else:
+			_open_pause_menu()
+			return true
+
+	if event.keycode == KEY_BACKSPACE:
+		if not typing_buffer.is_empty():
+			typing_buffer = typing_buffer.substr(0, typing_buffer.length() - 1)
+			hud.set_typing_text(typing_buffer)
+			return true
+		return false
+
+	if event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
+		if not typing_buffer.is_empty():
+			_submit_typing()
+			return true
+		return false
+
+	if event.keycode == KEY_DELETE:
+		if hovered_glyph != null:
+			hovered_glyph.queue_free()
+			hovered_glyph = null
+			return true
+
+	# Allowed typing characters: digits, -, ., /
+	var u: int = event.unicode
+	if u != 0:
+		var ch := char(u)
+		if (ch >= "0" and ch <= "9") or ch == "-" or ch == "." or ch == "/":
+			typing_buffer += ch
+			hud.set_typing_text(typing_buffer)
+			return true
+
+	# Zoom with + and - keys
+	if event.keycode == KEY_PLUS or event.keycode == KEY_EQUAL or event.keycode == KEY_KP_ADD:
+		_zoom_at(get_global_mouse_position(), 1.15)
+		return true
+	if event.keycode == KEY_MINUS or event.keycode == KEY_KP_SUBTRACT:
+		_zoom_at(get_global_mouse_position(), 1.0 / 1.15)
+		return true
+
+	return false
+
+func _submit_typing() -> void:
+	var val: String = typing_buffer
+	typing_buffer = ""
+	hud.set_typing_text("")
+	if Maths.is_number(val):
+		spawn_glyph(val, get_global_mouse_position())
+	else:
+		hud.show_hint("Invalid number: " + val, true)
+
+func _handle_mouse_button(event: InputEventMouseButton) -> void:
+	# Scroll wheel: operator cycling or camera zoom (with Ctrl)
+	if event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			if event.ctrl_pressed:
+				_zoom_at(get_global_mouse_position(), 1.12)
+			else:
+				_cycle_operator(-1)
+			return
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			if event.ctrl_pressed:
+				_zoom_at(get_global_mouse_position(), 1.0 / 1.12)
+			else:
+				_cycle_operator(1)
+			return
+
+	# Middle drag: camera pan
+	if event.button_index == MOUSE_BUTTON_MIDDLE:
+		if event.pressed:
+			is_panning = true
+			pan_start_mouse = event.position
+			pan_start_cam_pos = camera.position
+		else:
+			is_panning = false
+		return
+
+	# Right click: remove glyph OR right drag pan on empty space
+	if event.button_index == MOUSE_BUTTON_RIGHT:
+		if event.pressed:
+			if hovered_glyph != null:
+				hovered_glyph.queue_free()
+				hovered_glyph = null
+			else:
+				is_panning = true
+				pan_start_mouse = event.position
+				pan_start_cam_pos = camera.position
+		else:
+			is_panning = false
+		return
+
+	# Left button
+	if event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			drag_start_mouse_pos = event.position
+			var clicked_glyph: Node2D = _find_glyph_at(get_global_mouse_position())
+			if clicked_glyph != null:
+				if event.shift_pressed:
+					_try_split_glyph(clicked_glyph)
+				elif event.ctrl_pressed:
+					# Ctrl + drag copies
+					var copy_g: Node2D = spawn_glyph(clicked_glyph.text, clicked_glyph.global_position)
+					_start_drag(copy_g)
+				else:
+					_start_drag(clicked_glyph)
+			else:
+				dragged_glyph = null
+		else:
+			if dragged_glyph != null:
+				_finish_drag()
+			else:
+				# Click on empty space drops current operator
+				if event.position.distance_to(drag_start_mouse_pos) < 8.0:
+					var dropped: Node2D = spawn_glyph(get_current_op(), get_global_mouse_position())
+					if dropped.text == "=":
+						_eval_row_at_equal(dropped)
+
+func _handle_mouse_motion(event: InputEventMouseMotion) -> void:
+	if is_panning:
+		var delta_px: Vector2 = event.position - pan_start_mouse
+		camera.position = pan_start_cam_pos - (delta_px / camera.zoom.x)
+	elif dragged_glyph != null:
+		dragged_glyph.global_position = get_global_mouse_position()
+
+func _zoom_at(pivot: Vector2, factor: float) -> void:
+	var old_zoom: float = camera.zoom.x
+	var new_zoom: float = clampf(old_zoom * factor, 0.25, 4.0)
+	if is_equal_approx(old_zoom, new_zoom):
+		return
+	var mouse_world: Vector2 = get_global_mouse_position()
+	camera.zoom = Vector2(new_zoom, new_zoom)
+	var new_mouse_world: Vector2 = get_global_mouse_position()
+	camera.position += (mouse_world - new_mouse_world)
+
+func _start_drag(g: Node2D) -> void:
+	dragged_glyph = g
+	drag_start_glyph_pos = g.global_position
+	if "is_grabbed" in g:
+		g.is_grabbed = true
+	if "grabbed_glyph" in cursor:
+		cursor.grabbed_glyph = g
+
+func _finish_drag() -> void:
+	var g: Node2D = dragged_glyph
+	dragged_glyph = null
+	if "is_grabbed" in g:
+		g.is_grabbed = false
+	if "grabbed_glyph" in cursor:
+		cursor.grabbed_glyph = null
+
+	# Check merge
+	var target: Node2D = _get_merge_target(g)
+	if target != null and Maths.is_number(g.text):
+		var m: Array = _resolve_merge(g, target)
+		var res: Dictionary = Maths.merge(m[0], m[1], m[2])
+		if res.get("ok", false):
+			target.text = str(res.get("text", target.text))
+			target.bump(Vector2.UP * 60.0)
+			# If there was a row neighbor operator between them, remove it
+			_remove_intermediate_operator(drag_start_glyph_pos, target.global_position)
+			g.queue_free()
+			hud.clear_merge_preview()
+			return
+		else:
+			target.shake()
+			g.shake()
+			hud.show_hint(str(res.get("error", "Cannot merge")), true)
+			hud.clear_merge_preview()
+
+	# Row snapping
+	_snap_to_row(g)
+
+	# If dropping = at the end of a row
+	if g.text == "=":
+		_eval_row_at_equal(g)
+
+	hud.clear_merge_preview()
+
+func _snap_to_row(g: Node2D) -> void:
+	var closest: Node2D = null
+	var min_dist: float = 99999.0
+	for other in glyphs_container.get_children():
+		if other == g or not is_instance_valid(other):
+			continue
+		var dy: float = absf(g.global_position.y - other.global_position.y)
+		var dx: float = absf(g.global_position.x - other.global_position.x)
+		if dy < 32.0 and dx < (CELL_W * 1.5):
+			var dist: float = g.global_position.distance_to(other.global_position)
+			if dist < min_dist:
+				min_dist = dist
+				closest = other
+
+	if closest != null:
+		g.global_position.y = closest.global_position.y
+		var step_x: float = CELL_W if g.global_position.x >= closest.global_position.x else -CELL_W
+		g.global_position.x = closest.global_position.x + step_x
+		while true:
+			var occupied := false
+			for other in glyphs_container.get_children():
+				if other != g and is_instance_valid(other) and other.global_position.distance_to(g.global_position) < 20.0:
+					occupied = true
+					break
+			if not occupied:
+				break
+			g.global_position.x += step_x
+
+func _eval_row_at_equal(eq_glyph: Node2D) -> void:
+	var line_glyphs: Array[Node2D] = []
+	for g in glyphs_container.get_children():
+		if g == eq_glyph or not is_instance_valid(g):
+			continue
+		if absf(g.global_position.y - eq_glyph.global_position.y) < 25.0:
+			if g.global_position.x < eq_glyph.global_position.x:
+				line_glyphs.append(g)
+
+	line_glyphs.sort_custom(func(a, b): return a.global_position.x < b.global_position.x)
+	if line_glyphs.is_empty():
+		return
+
+	# Must form a contiguous row ending directly before eq_glyph
+	var last_g: Node2D = line_glyphs[line_glyphs.size() - 1]
+	if (eq_glyph.global_position.x - last_g.global_position.x) > (CELL_W * 1.6):
+		return
+
+	var contiguous: Array[Node2D] = [last_g]
+	for i in range(line_glyphs.size() - 2, -1, -1):
+		var prev: Node2D = contiguous[0]
+		var curr: Node2D = line_glyphs[i]
+		if (prev.global_position.x - curr.global_position.x) <= (CELL_W * 1.6):
+			contiguous.push_front(curr)
+		else:
+			break
+
+	var tokens: Array = []
+	for node in contiguous:
+		tokens.append(node.text)
+
+	var res: Dictionary = Maths.eval_row(tokens)
+	if res.get("ok", false):
+		var ans_pos: Vector2 = Vector2(eq_glyph.global_position.x + CELL_W, eq_glyph.global_position.y)
+		spawn_glyph(str(res.get("text", "")), ans_pos)
+	else:
+		eq_glyph.shake()
+		hud.show_hint(str(res.get("error", "Syntax error")), true)
+
+func _try_split_glyph(g: Node2D) -> void:
+	if not Maths.is_number(g.text):
+		return
+	var res: Dictionary = Maths.split(g.text, get_current_op())
+	if not res.get("ok", false):
+		g.shake()
+		hud.show_hint(str(res.get("error", "Cannot split")), true)
+		return
+
+	var tokens: Array = res.get("tokens", [])
+	var pulled: int = int(res.get("pulled", 0))
+	var base_pos: Vector2 = g.global_position
+	var spawned: Array[Node2D] = []
+
+	for i in range(tokens.size()):
+		var tok_pos: Vector2 = base_pos + Vector2((float(i) - float(pulled)) * CELL_W, 0.0)
+		var new_g: Node2D = spawn_glyph(str(tokens[i]), tok_pos)
+		spawned.append(new_g)
+
+	g.queue_free()
+
+	if pulled >= 0 and pulled < spawned.size():
+		_start_drag(spawned[pulled])
+
+func _get_merge_target(dragged: Node2D) -> Node2D:
+	for other in glyphs_container.get_children():
+		if other == dragged or not is_instance_valid(other):
+			continue
+		if Maths.is_number(other.text):
+			var r: float = other.radius if "radius" in other else 36.0
+			if dragged.global_position.distance_to(other.global_position) <= r * 1.1:
+				return other
+	return null
+
+func _resolve_merge(dragged: Node2D, target: Node2D) -> Array:
+	var op := _find_intermediate_operator(drag_start_glyph_pos, target.global_position)
+	if op.is_empty():
+		return [target.text, get_current_op(), dragged.text]
+	if drag_start_glyph_pos.x < target.global_position.x:
+		return [dragged.text, op, target.text]
+	return [target.text, op, dragged.text]
+
+func _find_intermediate_operator(pos_a: Vector2, pos_b: Vector2) -> String:
+	var g := _get_intermediate_glyph(pos_a, pos_b)
+	return g.text if g != null else ""
+
+func _remove_intermediate_operator(pos_a: Vector2, pos_b: Vector2) -> void:
+	var g := _get_intermediate_glyph(pos_a, pos_b)
+	if g != null:
+		g.queue_free()
+
+func _get_intermediate_glyph(pos_a: Vector2, pos_b: Vector2) -> Node2D:
+	if absf(pos_a.y - pos_b.y) > 25.0:
+		return null
+	var min_x: float = minf(pos_a.x, pos_b.x)
+	var max_x: float = maxf(pos_a.x, pos_b.x)
+	if (max_x - min_x) > (CELL_W * 2.5):
+		return null
+	for g in glyphs_container.get_children():
+		if is_instance_valid(g) and g.text != "=" and not Maths.is_number(g.text):
+			if absf(g.global_position.y - pos_a.y) < 25.0 and g.global_position.x > min_x and g.global_position.x < max_x:
+				return g
+	return null
+
+func _find_glyph_at(pos: Vector2) -> Node2D:
+	for g in glyphs_container.get_children():
+		if not is_instance_valid(g):
+			continue
+		var r: float = g.radius if "radius" in g else 36.0
+		if g.global_position.distance_to(pos) <= r:
+			return g
+	return null
+
+func spawn_glyph(token_text: String, pos: Vector2) -> Node2D:
+	var g: Node2D = GLYPH_SCENE.instantiate()
+	glyphs_container.add_child(g)
+	g.global_position = pos
+	g.text = token_text
+	return g
+
+func _cycle_operator(dir: int) -> void:
+	if available_ops.is_empty():
+		return
+	current_op_index = (current_op_index + dir + available_ops.size()) % available_ops.size()
+	_update_hud_operator()
+
+func get_current_op() -> String:
+	if available_ops.is_empty():
+		return "+"
+	return available_ops[current_op_index]
+
+func _update_hud_operator() -> void:
+	hud.set_current_op(get_current_op())
+
+func _refresh_operator_wheel() -> void:
+	var ops: Array = []
+	var save_node: Node = get_node_or_null("/root/Save")
+	if save_node != null and "current" in save_node and save_node.current is Dictionary:
+		if save_node.current.has("ops") and save_node.current["ops"] is Array:
+			ops = save_node.current["ops"].duplicate()
+	if ops.is_empty():
+		ops = Maths.group_for_age(16).ops
+
+	available_ops.clear()
+	for op in ops:
+		available_ops.append(str(op))
+	if not available_ops.has("="):
+		available_ops.append("=")
+	current_op_index = clampi(current_op_index, 0, available_ops.size() - 1)
+	_update_hud_operator()
+
+func _on_ops_changed() -> void:
+	_refresh_operator_wheel()
+
+func _init_default_canvas() -> void:
+	camera.position = Vector2.ZERO
+	camera.zoom = Vector2.ONE
+	available_ops.clear()
+	for o in Maths.group_for_age(16).ops:
+		available_ops.append(str(o))
+	if not available_ops.has("="):
+		available_ops.append("=")
+	spawn_glyph("1", Vector2.ZERO)
+
+func _load_canvas(data: Dictionary) -> void:
+	for c in glyphs_container.get_children():
+		c.queue_free()
+	
+	var cam: Dictionary = data.get("camera", {})
+	camera.position = Vector2(cam.get("x", 0.0), cam.get("y", 0.0))
+	var z: float = cam.get("zoom", 1.0)
+	camera.zoom = Vector2(z, z)
+
+	var glyph_list: Array = data.get("glyphs", [])
+	for item in glyph_list:
+		if item is Dictionary:
+			spawn_glyph(str(item.get("text", "1")), Vector2(item.get("x", 0.0), item.get("y", 0.0)))
+
+	var ops: Array = data.get("ops", [])
+	available_ops.clear()
+	for o in ops:
+		available_ops.append(str(o))
+	if not available_ops.has("="):
+		available_ops.append("=")
+
+func canvas_data() -> Dictionary:
+	var glyph_list: Array[Dictionary] = []
+	for g in glyphs_container.get_children():
+		if is_instance_valid(g) and "text" in g:
+			glyph_list.append({
+				"text": g.text,
+				"x": g.global_position.x,
+				"y": g.global_position.y
+			})
+	var cur_name: String = "Canvas"
+	var cur_age: int = 16
+	var save_node: Node = get_node_or_null("/root/Save")
+	if save_node != null and "current" in save_node and save_node.current is Dictionary:
+		cur_name = str(save_node.current.get("name", "Canvas"))
+		cur_age = int(save_node.current.get("age", 16))
+
+	return {
+		"version": 1,
+		"name": cur_name,
+		"updated": int(Time.get_unix_time_from_system()),
+		"age": cur_age,
+		"ops": available_ops.duplicate(),
+		"camera": {
+			"x": camera.position.x,
+			"y": camera.position.y,
+			"zoom": camera.zoom.x
+		},
+		"glyphs": glyph_list
+	}
+
+func save_state() -> void:
+	var save_node: Node = get_node_or_null("/root/Save")
+	if save_node != null and "current_id" in save_node:
+		if str(save_node.current_id) != "":
+			save_node.current = canvas_data()
+			if save_node.has_method("write"):
+				save_node.write(save_node.current_id, save_node.current)
+
+func _open_pause_menu() -> void:
+	save_state()
+	hud.set_pause_menu_visible(true)
+
+func _on_resume() -> void:
+	hud.set_pause_menu_visible(false)
+
+func _on_settings() -> void:
+	var s_res = load(SETTINGS_SCENE)
+	if s_res != null:
+		var s: Node = s_res.instantiate()
+		add_child(s)
+		var current_save: Dictionary = {}
+		var save_node: Node = get_node_or_null("/root/Save")
+		if save_node != null and "current" in save_node and save_node.current is Dictionary and not save_node.current.is_empty():
+			current_save = save_node.current
+		else:
+			current_save = canvas_data()
+		if s.has_method("open"):
+			s.open(current_save)
+		if s.has_signal("ops_changed"):
+			s.ops_changed.connect(_on_ops_changed)
+
+func _on_quit_to_title() -> void:
+	save_state()
+	get_tree().change_scene_to_file(TITLE_SCENE)
