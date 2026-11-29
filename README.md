@@ -24,13 +24,15 @@ Or open the folder in the Godot editor and press F5.
 | Ctrl + drag | copy |
 | Scroll wheel | pick an operator |
 | Click empty space | place the operator |
-| Type digits, then Enter | spawn a number |
+| E, or just start typing a number | open the number entry at the cursor (Enter adds, Esc cancels) |
+| Ctrl + Z | undo |
+| Ctrl + Shift + Z, or Ctrl + Y | redo |
 | Right click or Delete | remove |
 | Right/middle drag, or WASD | pan |
 | Ctrl + scroll, or `+` / `-` | zoom |
 | Esc | pause, settings, save |
 
-Put `=` at the end of a row and the answer shows up after it.
+A small line in the bottom-left corner shows what you can do right now. Put `=` at the end of a row and the answer shows up after it.
 
 ## Checks
 

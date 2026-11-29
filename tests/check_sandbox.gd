@@ -204,6 +204,128 @@ func _run() -> void:
 	_check(not _cursor.visible and hud_sign.is_visible_in_tree() and hud_sign.text == _cursor.sign_label.text,
 		"system cursor: hud shows the sign instead", "%s %s" % [_cursor.visible, hud_sign.is_visible_in_tree()])
 
+	print("14. undo and redo")
+	settings.get("_cfg").set_value("settings", "system_cursor", false)
+	settings.emit_signal("changed", "system_cursor")
+	await _reset()
+	_main._undo.clear()
+	await _type("1", Vector2.ZERO)
+	await _type("3", Vector2(300, 150))
+	await _scroll_to("+")
+	await _drag(Vector2(300, 150), Vector2.ZERO)
+	_check(_texts() == ["4"], "merged into '4'", _dump())
+	await _undo()
+	_check(_texts() == ["1", "3"] and _at(Vector2.ZERO) == "1" and _at(Vector2(300, 150)) == "3",
+		"ctrl+Z after a merge restores both numbers", _dump())
+	await _undo(true)
+	_check(_texts() == ["4"], "ctrl+shift+Z redoes the merge", _dump())
+	await _undo()
+	await _key(KEY_Y, 0, true)
+	_check(_texts() == ["4"], "ctrl+Y redoes too", _dump())
+	await _undo()
+	await _undo()
+	_check(_texts() == ["1"], "ctrl+Z after a spawn removes it", _dump())
+	var steps: int = _main._undo.size()
+	await _press(Vector2.ZERO)
+	await _release(Vector2.ZERO)
+	await _drag(Vector2.ZERO, Vector2.ZERO)
+	_check(_main._undo.size() == steps and _texts() == ["1"], "a drag that does nothing adds no step",
+		"%d steps, was %d, %s" % [_main._undo.size(), steps, _dump()])
+	await _drag(Vector2.ZERO, Vector2(200, 100))
+	await _undo()
+	_check(_at(Vector2.ZERO) == "1", "ctrl+Z undoes a move", _dump())
+	await _press(Vector2.ZERO, MOUSE_BUTTON_RIGHT)
+	await _release(Vector2.ZERO, MOUSE_BUTTON_RIGHT)
+	await _undo()
+	_check(_texts() == ["1"], "ctrl+Z brings back a removed glyph", _dump())
+	await _drag(Vector2.ZERO, Vector2(300, 150), false, true)
+	await _undo()
+	_check(_texts() == ["1"], "ctrl+Z removes a copy in one step", _dump())
+	await _reset()
+	await _type("8", Vector2.ZERO)
+	await _scroll_to("×")
+	await _drag(Vector2.ZERO, Vector2(200, 200), true)
+	await _undo()
+	_check(_texts() == ["8"], "ctrl+Z undoes split and drag in one step", _dump())
+	await _reset()
+	await _build_row(["1", "+", "2"])
+	await _scroll_to("=")
+	await _press(Vector2(0, 0))
+	await _release(Vector2(0, 0))
+	_check(_row() == ["1", "+", "2", "=", "3"], "clicked = answers", _dump())
+	await _undo()
+	_check(_row() == ["1", "+", "2"], "ctrl+Z removes = and its answer together", _dump())
+	for i in 110:
+		_main._record([])
+	_check(_main._undo.size() == 100, "undo stack is capped", str(_main._undo.size()))
+
+	print("15. E opens the number entry")
+	var entry: Label = _main.get_node("HUD/WheelIndicator/TypingLabel")
+	var cue: Label = _main.get_node("HUD/CueLabel")
+	await _reset()
+	await _move(Vector2(100, 100))
+	await _key(KEY_E, "e".unicode_at(0))
+	_check(_main.entry_open and entry.text.strip_edges() in ["", "_"], "E opens an empty entry", "'%s'" % entry.text)
+	await _frames(40)
+	_check(cue.text == _main.CUE_ENTRY, "cue shows the entry keys", cue.text)
+	var cam: Vector2 = _main.camera.position
+	Input.action_press("pan_left")
+	await _frames(5)
+	Input.action_release("pan_left")
+	await _key(KEY_E, "e".unicode_at(0))
+	_check(_main.camera.position == cam and _main.typing_buffer == "", "no pan or reopen while open",
+		"%s '%s'" % [_main.camera.position, _main.typing_buffer])
+	for ch in "13":
+		await _key(OS.find_keycode_from_string(ch), ch.unicode_at(0))
+	await _key(KEY_BACKSPACE)
+	await _key(KEY_2, "2".unicode_at(0))
+	_check(entry.text.begins_with("12"), "entry shows what's typed", entry.text)
+	await _key(KEY_ENTER)
+	await _frames(2)
+	_check(_texts() == ["12"] and _at(Vector2(100, 100)) == "12" and not _main.entry_open and entry.text == "",
+		"E, 12, Enter spawns '12' at the cursor", _dump())
+	await _key(KEY_E, "e".unicode_at(0))
+	await _key(KEY_7, "7".unicode_at(0))
+	await _key(KEY_ESCAPE)
+	await _key(KEY_ENTER)
+	_check(_texts() == ["12"] and not _main.entry_open and not _main.hud.is_pause_menu_open(),
+		"Esc closes the entry, spawns nothing", _dump())
+	await _key(KEY_5, "5".unicode_at(0))
+	_check(_main.entry_open and _main.typing_buffer == "5", "a digit opens the same entry", _main.typing_buffer)
+	await _key(KEY_ESCAPE)
+	save.set("current", {"age": 4})
+	await _type("21", Vector2(-200, 0))
+	_check(_texts() == ["12"] and _main.entry_open and _main.typing_buffer == "21",
+		"too big for age 4: nothing spawns, entry stays", _dump())
+	await _key(KEY_BACKSPACE)
+	await _key(KEY_BACKSPACE)
+	await _key(KEY_2, "2".unicode_at(0))
+	await _key(KEY_0, "0".unicode_at(0))
+	await _key(KEY_ENTER)
+	await _frames(2)
+	_check(_texts() == ["12", "20"], "20 is fine for age 4", _dump())
+	save.set("current", {})
+
+	print("16. control cues")
+	await _move(Vector2(0, 250))
+	await _frames(40)
+	_check(cue.text == _main.CUE_IDLE, "idle cue", cue.text)
+	await _move(Vector2(100, 100))
+	await _frames(40)
+	_check(cue.text == _main.CUE_HOVER and is_equal_approx(cue.modulate.a, 1.0), "cue changes over a number",
+		"%s a=%.2f" % [cue.text, cue.modulate.a])
+	await _press(Vector2(100, 100))
+	await _frames(40)
+	_check(cue.text == _main.CUE_DRAG, "drag cue", cue.text)
+	await _release(Vector2(100, 100))
+	await _key(KEY_ESCAPE)
+	await _frames(2)
+	_check(not cue.visible, "cue hidden while paused", str(cue.visible))
+	await _key(KEY_ESCAPE)
+	await _frames(2)
+	_check(cue.visible and cue.mouse_filter == Control.MOUSE_FILTER_IGNORE, "back after resume, never blocks clicks",
+		str(cue.visible))
+
 	print("all good" if _fails == 0 else "check_sandbox: %d failed" % _fails)
 	quit(1 if _fails > 0 else 0)
 
@@ -338,9 +460,15 @@ func _drag(from: Vector2, to: Vector2, shift := false, ctrl := false) -> void:
 	await _frames(2)
 	await _release(to)
 
-func _key(code: Key, unicode := 0) -> void:
+func _undo(shift := false) -> void:
+	await _key(KEY_Z, 0, true, shift)
+	await _frames(2)
+
+func _key(code: Key, unicode := 0, ctrl := false, shift := false) -> void:
 	for pressed in [true, false]:
 		var e := InputEventKey.new()
+		e.ctrl_pressed = ctrl
+		e.shift_pressed = shift
 		e.keycode = code
 		e.physical_keycode = code
 		e.unicode = unicode if pressed else 0

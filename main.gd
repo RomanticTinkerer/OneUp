@@ -9,6 +9,12 @@ const TITLE_SCENE := "res://ui/title.tscn"
 const GAP := 44.0
 ## Glyphs on one line with at most this much space between them are one row.
 const ROW_GAP := 100.0
+const UNDO_MAX := 100
+const CUE_IDLE := "scroll: sign · click: place · E: number · ctrl+Z: undo · esc: menu"
+const CUE_HOVER := "drag: move · shift+drag: split · ctrl+drag: copy · right-click: remove"
+const CUE_DRAG := "drop on a number to merge · drop by a row to join"
+const CUE_DRAG_SIGN := "drop by a row to join"
+const CUE_ENTRY := "enter: add · esc: cancel"
 
 @onready var background_material: ShaderMaterial = $BackgroundLayer/VoidBackground.material
 @onready var camera: Camera2D = $Camera2D
@@ -29,7 +35,12 @@ var is_panning: bool = false
 var pan_start_mouse: Vector2 = Vector2.ZERO
 var pan_start_cam_pos: Vector2 = Vector2.ZERO
 
+var entry_open: bool = false
 var typing_buffer: String = ""
+## Glyph lists from before each change. Memory only, never saved.
+var _undo: Array = []
+var _redo: Array = []
+var _drag_before: Array = []
 var autosave_timer: float = 0.0
 
 func _ready() -> void:
@@ -64,9 +75,20 @@ func _process(delta: float) -> void:
 	_update_background_shader()
 	_update_hover()
 	_update_merge_preview()
+	_update_cue()
+
+func _update_cue() -> void:
+	var cue := CUE_IDLE
+	if entry_open:
+		cue = CUE_ENTRY
+	elif dragged_glyph != null:
+		cue = CUE_DRAG if Maths.is_number(dragged_glyph.text) else CUE_DRAG_SIGN
+	elif is_instance_valid(hovered_glyph) and Maths.is_number(hovered_glyph.text):
+		cue = CUE_HOVER
+	hud.set_cue(cue)
 
 func _handle_pan_keys(delta: float) -> void:
-	if hud.is_pause_menu_open() or not typing_buffer.is_empty():
+	if hud.is_pause_menu_open() or entry_open:
 		return
 	
 	var dir := Vector2.ZERO
@@ -147,41 +169,48 @@ func _unhandled_input(event: InputEvent) -> void:
 		_handle_mouse_motion(event)
 
 func _handle_typing_key(event: InputEventKey) -> bool:
+	if event.is_command_or_control_pressed() and (event.keycode == KEY_Z or event.keycode == KEY_Y):
+		if not entry_open:
+			if event.keycode == KEY_Y or event.shift_pressed:
+				_step_history(_redo, _undo)
+			else:
+				_step_history(_undo, _redo)
+		return true
+
+	# Digits, -, . and /
+	var u: int = event.unicode
+	var typed := char(u) if u != 0 and "0123456789-./".contains(char(u)) else ""
+
+	if entry_open:
+		# The open entry takes every key, so nothing pans, zooms or deletes.
+		if event.keycode == KEY_ESCAPE:
+			_close_entry()
+		elif event.keycode == KEY_BACKSPACE:
+			_set_entry(typing_buffer.left(-1))
+		elif event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
+			# Not mid-drag: it would end up in the wrong order in the undo stack.
+			if dragged_glyph == null:
+				_submit_typing()
+		elif typed != "":
+			_set_entry(typing_buffer + typed)
+		return true
+
+	# E or typing a number straight away opens the entry.
+	if dragged_glyph == null:
+		if event.keycode == KEY_E and not event.is_command_or_control_pressed():
+			_set_entry("")
+			return true
+		if typed != "":
+			_set_entry(typed)
+			return true
+
 	if event.keycode == KEY_ESCAPE:
-		if not typing_buffer.is_empty():
-			typing_buffer = ""
-			hud.set_typing_text("")
-			return true
-		else:
-			_open_pause_menu()
-			return true
-
-	if event.keycode == KEY_BACKSPACE:
-		if not typing_buffer.is_empty():
-			typing_buffer = typing_buffer.substr(0, typing_buffer.length() - 1)
-			hud.set_typing_text(typing_buffer)
-			return true
-		return false
-
-	if event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
-		if not typing_buffer.is_empty():
-			_submit_typing()
-			return true
-		return false
+		_open_pause_menu()
+		return true
 
 	if event.keycode == KEY_DELETE:
 		if hovered_glyph != null:
-			hovered_glyph.queue_free()
-			hovered_glyph = null
-			return true
-
-	# Allowed typing characters: digits, -, ., /
-	var u: int = event.unicode
-	if u != 0:
-		var ch := char(u)
-		if (ch >= "0" and ch <= "9") or ch == "-" or ch == "." or ch == "/":
-			typing_buffer += ch
-			hud.set_typing_text(typing_buffer)
+			_delete_hovered()
 			return true
 
 	# Zoom with + and - keys
@@ -194,14 +223,72 @@ func _handle_typing_key(event: InputEventKey) -> bool:
 
 	return false
 
+## Opens the number entry at the cursor, or changes what's in it.
+func _set_entry(text: String) -> void:
+	entry_open = true
+	typing_buffer = text
+	hud.set_entry(true, text)
+
+func _close_entry() -> void:
+	entry_open = false
+	typing_buffer = ""
+	hud.set_entry(false)
+
 func _submit_typing() -> void:
 	var val: String = typing_buffer
-	typing_buffer = ""
-	hud.set_typing_text("")
-	if Maths.is_number(val):
-		spawn_glyph(val, get_global_mouse_position())
-	else:
+	if val.is_empty():
+		_close_entry()
+		return
+	if not Maths.is_number(val):
+		_close_entry()
 		hud.show_hint("Invalid number: " + val, true)
+		return
+	var limit: int = Maths.group_for_age(_save_age()).max_number
+	var parts := val.split("/")
+	var magnitude: float = absf(parts[0].to_float() / (parts[1].to_float() if parts.size() > 1 else 1.0))
+	if limit > 0 and magnitude > limit:
+		# Stays open so it can be fixed with Backspace.
+		hud.shake_entry()
+		hud.show_hint("numbers go up to %d here" % limit, true)
+		return
+	_close_entry()
+	var before := _glyph_list()
+	spawn_glyph(val, get_global_mouse_position())
+	_record(before)
+
+func _delete_hovered() -> void:
+	var before := _glyph_list()
+	hovered_glyph.queue_free()
+	hovered_glyph = null
+	_record(before)
+
+## Call after a change with the glyph list from before it. Does nothing if nothing changed.
+func _record(before: Array) -> void:
+	if _same_glyphs(before, _glyph_list()):
+		return
+	_undo.append(before)
+	if _undo.size() > UNDO_MAX:
+		_undo.pop_front()
+	_redo.clear()
+
+func _same_glyphs(a: Array, b: Array) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		if a[i].text != b[i].text or Vector2(a[i].x, a[i].y).distance_to(Vector2(b[i].x, b[i].y)) > 0.5:
+			return false
+	return true
+
+## Undo is (_undo, _redo), redo is the other way round.
+func _step_history(from: Array, to: Array) -> void:
+	if dragged_glyph != null or from.is_empty():
+		return
+	to.append(_glyph_list())
+	for g in glyphs_container.get_children():
+		glyphs_container.remove_child(g)  # gone now, not at the end of the frame
+		g.queue_free()
+	hovered_glyph = null
+	_spawn_list(from.pop_back())
 
 func _handle_mouse_button(event: InputEventMouseButton) -> void:
 	# Scroll wheel: operator cycling or camera zoom (with Ctrl)
@@ -233,8 +320,7 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 	if event.button_index == MOUSE_BUTTON_RIGHT:
 		if event.pressed:
 			if hovered_glyph != null:
-				hovered_glyph.queue_free()
-				hovered_glyph = null
+				_delete_hovered()
 			else:
 				is_panning = true
 				pan_start_mouse = event.position
@@ -250,6 +336,8 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 			var clicked_glyph: Node2D = _find_glyph_at(get_global_mouse_position())
 			click_on_empty = clicked_glyph == null
 			if clicked_glyph != null:
+				# One undo step per gesture, recorded when the glyph is let go.
+				_drag_before = _glyph_list()
 				if event.shift_pressed:
 					_try_split_glyph(clicked_glyph)
 				elif event.ctrl_pressed:
@@ -266,9 +354,11 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 			elif click_on_empty:
 				# Click on empty space drops current operator
 				if event.position.distance_to(drag_start_mouse_pos) < 8.0:
+					var before := _glyph_list()
 					var dropped: Node2D = spawn_glyph(get_current_op(), get_global_mouse_position())
 					if dropped.text == "=":
 						_eval_row_at_equal(dropped)
+					_record(before)
 
 func _handle_mouse_motion(event: InputEventMouseMotion) -> void:
 	if is_panning:
@@ -306,7 +396,11 @@ func _end_drag() -> void:
 func _finish_drag() -> void:
 	var g: Node2D = dragged_glyph
 	_end_drag()
+	_drop(g)
+	_record(_drag_before)
 
+## What happens where the glyph lands: merge, join a row, or answer an =.
+func _drop(g: Node2D) -> void:
 	# Check merge
 	var target: Node2D = _get_merge_target(g)
 	if target != null and Maths.is_number(g.text):
@@ -537,10 +631,7 @@ func _load_canvas(data: Dictionary) -> void:
 	var z: float = cam.get("zoom", 1.0)
 	camera.zoom = Vector2(z, z)
 
-	var glyph_list: Array = data.get("glyphs", [])
-	for item in glyph_list:
-		if item is Dictionary:
-			spawn_glyph(str(item.get("text", "1")), Vector2(item.get("x", 0.0), item.get("y", 0.0)))
+	_spawn_list(data.get("glyphs", []))
 
 	var ops: Array = data.get("ops", [])
 	available_ops.clear()
@@ -549,22 +640,35 @@ func _load_canvas(data: Dictionary) -> void:
 	if not available_ops.has("="):
 		available_ops.append("=")
 
-func canvas_data() -> Dictionary:
-	var glyph_list: Array[Dictionary] = []
+func _spawn_list(list: Array) -> void:
+	for item in list:
+		if item is Dictionary:
+			spawn_glyph(str(item.get("text", "1")), Vector2(item.get("x", 0.0), item.get("y", 0.0)))
+
+func _glyph_list() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
 	for g in glyphs_container.get_children():
-		if is_instance_valid(g) and "text" in g:
-			glyph_list.append({
+		if not g.is_queued_for_deletion():
+			out.append({
 				"text": g.text,
 				"x": g.global_position.x,
 				"y": g.global_position.y
 			})
+	return out
+
+func _save_age() -> int:
+	var save_node: Node = get_node_or_null("/root/Save")
+	if save_node != null and "current" in save_node and save_node.current is Dictionary:
+		return int(save_node.current.get("age", 16))
+	return 16
+
+func canvas_data() -> Dictionary:
 	var cur_name: String = "Canvas"
-	var cur_age: int = 16
+	var cur_age: int = _save_age()
 	var ops: Array = available_ops.duplicate()
 	var save_node: Node = get_node_or_null("/root/Save")
 	if save_node != null and "current" in save_node and save_node.current is Dictionary:
 		cur_name = str(save_node.current.get("name", "Canvas"))
-		cur_age = int(save_node.current.get("age", 16))
 		if save_node.current.get("ops") is Array:
 			ops = save_node.current["ops"].duplicate()
 
@@ -579,7 +683,7 @@ func canvas_data() -> Dictionary:
 			"y": camera.position.y,
 			"zoom": camera.zoom.x
 		},
-		"glyphs": glyph_list
+		"glyphs": _glyph_list()
 	}
 
 func save_state() -> void:
@@ -593,7 +697,9 @@ func save_state() -> void:
 
 func _open_pause_menu() -> void:
 	# The release won't reach us while paused, so let go of everything now.
-	_end_drag()
+	if dragged_glyph != null:
+		_end_drag()
+		_record(_drag_before)
 	click_on_empty = false
 	is_panning = false
 	cursor.paused = true

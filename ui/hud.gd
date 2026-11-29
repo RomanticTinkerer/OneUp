@@ -1,5 +1,5 @@
 extends CanvasLayer
-## HUD overlay for typing preview, merge preview, hints, and pause menu.
+## HUD overlay for the number entry, merge preview, hints, control cues and pause menu.
 ## It shows the operator only next to the system cursor. Otherwise the drawn cursor is the sign.
 
 signal resume_requested
@@ -11,6 +11,7 @@ signal quit_requested
 @onready var typing_label: Label = $WheelIndicator/TypingLabel
 @onready var merge_preview: Label = $MergePreview
 @onready var hint_label: Label = $HintLabel
+@onready var cue_label: Label = $CueLabel
 @onready var pause_menu: PanelContainer = $PauseMenu
 
 @onready var resume_btn: Button = $PauseMenu/VBox/ResumeBtn
@@ -18,6 +19,11 @@ signal quit_requested
 @onready var quit_btn: Button = $PauseMenu/VBox/QuitBtn
 
 var _hint_tween: Tween
+var _cue_tween: Tween
+var _cue: String = ""
+var _entry_open: bool = false
+var _entry_text: String = ""
+var _entry_rest_x: float
 
 func _ready() -> void:
 	if is_inside_tree():
@@ -33,6 +39,7 @@ func _ready() -> void:
 	hint_label.text = ""
 	hint_label.modulate.a = 0.0
 	typing_label.text = ""
+	_entry_rest_x = typing_label.position.x
 	pause_menu.visible = false
 
 func _process(_delta: float) -> void:
@@ -40,6 +47,11 @@ func _process(_delta: float) -> void:
 	wheel_indicator.position = mpos + Vector2(18, -24)
 	wheel_indicator.visible = not pause_menu.visible
 	op_label.visible = _uses_system_cursor()
+	cue_label.visible = not pause_menu.visible
+	if _entry_open:
+		# Blinking caret. A space keeps the width about the same while it's off.
+		var caret_on := Time.get_ticks_msec() % 1000 < 600 or _reduce_motion()
+		typing_label.text = _entry_text + ("_" if caret_on else " ")
 	if pause_menu.visible:
 		# The drawn cursor sits under the menus. Set every frame because cursor.gd
 		# hides the pointer again whenever a cursor setting changes.
@@ -48,11 +60,27 @@ func _process(_delta: float) -> void:
 func set_current_op(op_text: String) -> void:
 	op_label.text = op_text
 
-func set_typing_text(text: String) -> void:
-	if text.is_empty():
-		typing_label.text = ""
-	else:
-		typing_label.text = text + "_"
+func set_entry(open: bool, text: String = "") -> void:
+	_entry_open = open
+	_entry_text = text
+	typing_label.text = text + "_" if open else ""
+
+func shake_entry() -> void:
+	var tw: Tween = create_tween()
+	for dx in [-8.0, 8.0, -8.0, 8.0, 0.0]:
+		tw.tween_property(typing_label, "position:x", _entry_rest_x + dx, 0.04)
+
+## The dim line of control hints. Fades out, swaps, fades back in.
+func set_cue(text: String) -> void:
+	if text == _cue:
+		return
+	_cue = text
+	if _cue_tween and _cue_tween.is_valid():
+		_cue_tween.kill()
+	_cue_tween = create_tween()
+	_cue_tween.tween_property(cue_label, "modulate:a", 0.0, 0.12)
+	_cue_tween.tween_callback(func(): cue_label.text = _cue)
+	_cue_tween.tween_property(cue_label, "modulate:a", 1.0, 0.25)
 
 func show_merge_preview(text: String) -> void:
 	merge_preview.text = text
@@ -86,6 +114,10 @@ func set_pause_menu_visible(is_vis: bool) -> void:
 func _uses_system_cursor() -> bool:
 	var settings_node: Node = get_node_or_null("/root/Settings")
 	return settings_node != null and bool(settings_node.get_value("system_cursor"))
+
+func _reduce_motion() -> bool:
+	var settings_node: Node = get_node_or_null("/root/Settings")
+	return settings_node != null and bool(settings_node.get_value("reduce_motion"))
 
 func is_pause_menu_open() -> bool:
 	return pause_menu.visible
