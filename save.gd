@@ -1,0 +1,140 @@
+extends Node
+## One JSON file per save in user://saves/. Autoloaded as Save.
+##
+## A save is {version, name, updated, age, ops, camera, glyphs}.
+## Writes go tmp -> bak -> json, so a crash never leaves the user with no good file.
+
+const Maths := preload("res://math.gd")
+const DIR := "user://saves"
+const VERSION := 1
+
+var current_id := ""
+var current: Dictionary = {}
+
+func _ready() -> void:
+	DirAccess.make_dir_recursive_absolute(DIR)
+
+## Newest first: [{id, name, age, updated}]
+func list() -> Array:
+	var out: Array = []
+	for file in _files():
+		var id := file.get_basename()
+		var data := load_save(id)
+		if data.is_empty():
+			continue
+		out.append({
+			"id": id,
+			"name": str(data.get("name", id)),
+			"age": int(data.get("age", 3)),
+			"updated": int(data.get("updated", 0)),
+		})
+	out.sort_custom(func(a, b): return a["updated"] > b["updated"])
+	return out
+
+## Empty dictionary when missing. A broken json falls back to the .bak copy.
+func load_save(id: String) -> Dictionary:
+	if not _safe(id):
+		return {}
+	var data := _read(_path(id))
+	if data.is_empty():
+		data = _read(_path(id) + ".bak")
+	return data
+
+func write(id: String, data: Dictionary) -> void:
+	if not _safe(id):
+		push_error("Save: refusing id '%s'" % id)
+		return
+	DirAccess.make_dir_recursive_absolute(DIR)
+	data["version"] = VERSION
+	data["updated"] = int(Time.get_unix_time_from_system())
+	var path := _path(id)
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		push_error("Save: can't write %s (%s)" % [tmp, error_string(FileAccess.get_open_error())])
+		return
+	f.store_string(JSON.stringify(data, "\t"))
+	f.close()
+	DirAccess.remove_absolute(path + ".bak")
+	if FileAccess.file_exists(path):
+		DirAccess.rename_absolute(path, path + ".bak")
+	DirAccess.rename_absolute(tmp, path)
+
+func new_save(name: String, age: int) -> String:
+	var id := _unique(name)
+	write(id, {
+		"version": VERSION,
+		"name": name,
+		"age": age,
+		"ops": Maths.group_for_age(age)["ops"].duplicate(),
+		"camera": {"x": 0.0, "y": 0.0, "zoom": 1.0},
+		"glyphs": [{"text": "1", "x": 0.0, "y": 0.0}],
+	})
+	return id
+
+func rename(id: String, new_name: String) -> void:
+	var data := load_save(id)
+	if data.is_empty():
+		return
+	data["name"] = new_name
+	write(id, data)
+
+func delete(id: String) -> void:
+	if not _safe(id):
+		return
+	var path := _path(id)
+	for p in [path, path + ".bak", path + ".tmp"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(p)
+	if current_id == id:
+		current_id = ""
+		current = {}
+
+func _path(id: String) -> String:
+	return "%s/%s.json" % [DIR, id]
+
+func _read(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(path)) != OK:
+		return {}
+	return json.data if json.data is Dictionary else {}
+
+func _files() -> PackedStringArray:
+	var out := PackedStringArray()
+	var d := DirAccess.open(DIR)
+	if d == null:
+		return out
+	for f in d.get_files():
+		if f.ends_with(".json"):
+			out.append(f)
+	return out
+
+## ids become file names, so only letters, digits and _ are allowed.
+func _safe(id: String) -> bool:
+	if id.is_empty():
+		return false
+	for ch in id:
+		if not ((ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") or ch == "_"):
+			return false
+	return true
+
+func _slug(text: String) -> String:
+	var s := ""
+	for ch in text.to_lower():
+		if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") or ch == "_":
+			s += ch
+		elif ch == " " or ch == "-":
+			s += "_"
+	s = s.strip_edges().lstrip("_").substr(0, 40)
+	return s if not s.is_empty() else "canvas"
+
+func _unique(name: String) -> String:
+	var base := _slug(name)
+	var id := base
+	var n := 2
+	while FileAccess.file_exists(_path(id)):
+		id = "%s_%d" % [base, n]
+		n += 1
+	return id
