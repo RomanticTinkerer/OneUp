@@ -373,6 +373,50 @@ func _run() -> void:
 				and _main._undo.is_empty(),
 			"loading %s adds one '1' mid-view, no undo step" % ("operators only" if case else "an empty canvas"), _dump())
 
+	print("18. double-click copies a number")
+	await _reset()
+	_main.camera.position = Vector2.ZERO
+	_main.camera.zoom = Vector2.ONE
+	await _frames(2)
+	await _type("3", Vector2.ZERO)
+	await _type("5", Vector2(100, 10))  # close enough that dropping the 3 would snap it into a row
+	_main._undo.clear()
+	await _press(Vector2.ZERO)
+	await _move(Vector2(4, 3))  # a shaky click
+	await _release(Vector2(4, 3))
+	_check(_at(Vector2.ZERO) == "3" and _main._undo.is_empty(), "a shaky click moves nothing, no undo step",
+		"%d steps, %s" % [_main._undo.size(), _dump()])
+	await _double_click(Vector2.ZERO)
+	_check(_texts() == ["3", "3", "5"] and _at(Vector2.ZERO) == "3" and _apart() and _main._undo.size() == 1,
+		"double-click adds one clear copy in one step", "%d steps, %s" % [_main._undo.size(), _dump()])
+	await _double_click(Vector2.ZERO)
+	_check(_texts() == ["3", "3", "3", "5"] and _apart(), "a second copy takes a free spot", _dump())
+	await _undo()
+	await _undo()
+	_check(_texts() == ["3", "5"] and _at(Vector2.ZERO) == "3", "ctrl+Z removes the copy", _dump())
+
+	print("19. left-drag on empty space pans")
+	await _scroll_to("+")
+	var glyphs_before := _dump()
+	steps = _main._undo.size()
+	var start := Vector2(-300, 200)
+	await _press(start)
+	var from := _screen(start)
+	for i in range(1, 9):
+		_motion(root.get_canvas_transform().affine_inverse() * (from + Vector2(160, -80) * i / 8.0))
+		await process_frame
+	await _release(root.get_canvas_transform().affine_inverse() * (from + Vector2(160, -80)))
+	var panned: Vector2 = _main.camera.position
+	_check(panned.distance_to(Vector2(-160, 80)) < 1.0, "camera follows the mouse", str(panned))
+	_check(_dump() == glyphs_before and _main._undo.size() == steps, "no operator, no undo step",
+		"%d steps, was %d, %s" % [_main._undo.size(), steps, _dump()])
+	await _move(Vector2(200, -200))
+	_check(_main.camera.position == panned and not _main.is_panning, "stops on release", str(_main.camera.position))
+	await _press(Vector2(-300, 200))
+	await _release(Vector2(-300, 200))
+	_check(_at(Vector2(-300, 200)) == "+" and _main._undo.size() == steps + 1, "a plain click still places the operator",
+		_dump())
+
 	print("all good" if _fails == 0 else "check_sandbox: %d failed" % _fails)
 	quit(1 if _fails > 0 else 0)
 
@@ -431,6 +475,19 @@ func _reset() -> void:
 		g.queue_free()
 	await _frames(2)
 
+## No two glyphs' hit circles overlap.
+func _apart() -> bool:
+	var list := _glyphs()
+	return list.all(func(a): return list.all(func(b): return a == b or a.global_position.distance_to(b.global_position) > a.radius * 2.0))
+
+func _double_click(pos: Vector2) -> void:
+	await _press(pos)
+	await _release(pos)
+	_held_mask = MOUSE_BUTTON_MASK_LEFT
+	_button(pos, MOUSE_BUTTON_LEFT, true, false, false, true)
+	await _frames(2)
+	await _release(pos)
+
 func _frames(n: int) -> void:
 	for i in n:
 		await process_frame
@@ -477,12 +534,13 @@ func _move(world: Vector2) -> void:
 	_motion(world)
 	await _frames(2)
 
-func _button(world: Vector2, button: MouseButton, pressed: bool, shift := false, ctrl := false) -> void:
+func _button(world: Vector2, button: MouseButton, pressed: bool, shift := false, ctrl := false, double := false) -> void:
 	var e := InputEventMouseButton.new()
 	e.position = _screen(world)
 	e.global_position = e.position
 	e.button_index = button
 	e.pressed = pressed
+	e.double_click = double
 	e.shift_pressed = shift
 	e.ctrl_pressed = ctrl
 	e.button_mask = _held_mask

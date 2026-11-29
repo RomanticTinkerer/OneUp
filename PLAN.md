@@ -55,13 +55,14 @@ The age and the switched-on operators live in the save, not globally. So two sib
 | Drop a number onto another number | merge them (see below) |
 | Shift + drag a number | pull it apart into a form (see below) |
 | Ctrl + drag | copy it |
+| Double-click a number | copy it, just below and to the right |
 | Scroll wheel | cycle the current operator (only switched-on ones). The cursor turns into that sign |
 | Left click empty space | drop the current operator there |
 | E, or just start typing | open the number entry at the cursor (`-`, `.` and `/` allowed). Enter spawns it there, Backspace edits, Esc cancels. If the age group has a biggest number, anything past it shakes with a hint |
 | Ctrl + Z | undo the last canvas change (up to 100, not saved to disk, the camera isn't included) |
 | Ctrl + Shift + Z, or Ctrl + Y | redo |
 | Right click a glyph, or Delete | remove it |
-| Right or middle drag on empty space, or WASD | pan |
+| Drag empty space, right/middle drag, or WASD | pan |
 | Ctrl + scroll, or `+` / `-` | zoom |
 | Esc | pause: save, settings, quit to title |
 

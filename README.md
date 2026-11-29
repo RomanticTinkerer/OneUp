@@ -36,13 +36,14 @@ Each canvas saves itself every 60 seconds and whenever you pause or quit. On Lin
 | Drop a number onto another | merge them with the current operator |
 | Shift + drag a number | pull it apart (`8` → `4 × 2` → `2 × 2 × 2`) |
 | Ctrl + drag | copy |
+| Double-click a number | copy it |
 | Scroll wheel | pick an operator |
 | Click empty space | place the operator |
 | E, or just start typing a number | open the number entry at the cursor (Enter adds, Esc cancels) |
 | Ctrl + Z | undo |
 | Ctrl + Shift + Z, or Ctrl + Y | redo |
 | Right click or Delete | remove |
-| Right/middle drag, or WASD | pan |
+| Drag empty space, right/middle drag, or WASD | pan |
 | Ctrl + scroll (or `+` to zoom in) | zoom |
 | Esc | pause, settings, save |
 

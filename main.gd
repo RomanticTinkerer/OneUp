@@ -10,8 +10,10 @@ const GAP := 44.0
 ## Glyphs on one line with at most this much space between them are one row.
 const ROW_GAP := 100.0
 const UNDO_MAX := 100
-const CUE_IDLE := "scroll: sign · click: place · E: number · ctrl+Z: undo · esc: menu"
-const CUE_HOVER := "drag: move · shift+drag: split · ctrl+drag: copy · right-click: remove"
+## Mouse travel in screen pixels below which a press and release is a click, not a drag.
+const CLICK_SLOP := 8.0
+const CUE_IDLE := "scroll: sign · click: place · drag: pan · E: number · ctrl+Z: undo · esc: menu"
+const CUE_HOVER := "drag: move · shift+drag: split · ctrl+drag: copy · double-click: copy · right-click: remove"
 const CUE_DRAG := "drop on a number to merge · drop by a row to join"
 const CUE_DRAG_SIGN := "drop by a row to join"
 const CUE_ENTRY := "enter: add · esc: cancel"
@@ -29,6 +31,7 @@ var dragged_glyph: Node2D = null
 var drag_start_mouse_pos: Vector2 = Vector2.ZERO
 var drag_start_glyph_pos: Vector2 = Vector2.ZERO
 var click_on_empty: bool = false
+var _plain_grab: bool = false  # moving a glyph, not a split or a copy
 var hovered_glyph: Node2D = null
 
 var is_panning: bool = false
@@ -317,9 +320,7 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 	# Middle drag: camera pan
 	if event.button_index == MOUSE_BUTTON_MIDDLE:
 		if event.pressed:
-			is_panning = true
-			pan_start_mouse = event.position
-			pan_start_cam_pos = camera.position
+			_start_pan(event.position)
 		else:
 			is_panning = false
 		return
@@ -330,9 +331,7 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 			if hovered_glyph != null:
 				_delete_hovered()
 			else:
-				is_panning = true
-				pan_start_mouse = event.position
-				pan_start_cam_pos = camera.position
+				_start_pan(event.position)
 		else:
 			is_panning = false
 		return
@@ -343,6 +342,7 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 			drag_start_mouse_pos = event.position
 			var clicked_glyph: Node2D = _find_glyph_at(get_global_mouse_position())
 			click_on_empty = clicked_glyph == null
+			_plain_grab = false
 			if clicked_glyph != null:
 				# One undo step per gesture, recorded when the glyph is let go.
 				_drag_before = _glyph_list()
@@ -352,23 +352,45 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 					# Ctrl + drag copies
 					var copy_g: Node2D = spawn_glyph(clicked_glyph.text, clicked_glyph.global_position)
 					_start_drag(copy_g)
+				elif event.double_click and Maths.is_number(clicked_glyph.text):
+					_duplicate(clicked_glyph)
 				else:
+					_plain_grab = true
 					_start_drag(clicked_glyph)
 			else:
 				dragged_glyph = null
 		else:
+			var is_click: bool = event.position.distance_to(drag_start_mouse_pos) < CLICK_SLOP
 			if dragged_glyph != null:
-				_finish_drag()
+				if is_click and _plain_grab:
+					# Just a click (maybe the first of a double-click): put it back, drop nothing.
+					dragged_glyph.global_position = drag_start_glyph_pos
+					_end_drag()
+				else:
+					_finish_drag()
 			elif click_on_empty:
 				# Click on empty space drops current operator
-				if event.position.distance_to(drag_start_mouse_pos) < 8.0:
+				if is_click:
 					var before := _glyph_list()
 					var dropped: Node2D = spawn_glyph(get_current_op(), get_global_mouse_position())
 					if dropped.text == "=":
 						_eval_row_at_equal(dropped)
 					_record(before)
+			else:
+				is_panning = false
+			click_on_empty = false
+
+func _start_pan(mouse: Vector2) -> void:
+	is_panning = true
+	pan_start_mouse = mouse
+	pan_start_cam_pos = camera.position
 
 func _handle_mouse_motion(event: InputEventMouseMotion) -> void:
+	# A left press on empty space that moves is a pan, so it no longer places anything.
+	if click_on_empty and event.button_mask & MOUSE_BUTTON_MASK_LEFT \
+			and event.position.distance_to(drag_start_mouse_pos) >= CLICK_SLOP:
+		click_on_empty = false
+		_start_pan(drag_start_mouse_pos)
 	if is_panning:
 		var delta_px: Vector2 = event.position - pan_start_mouse
 		camera.position = pan_start_cam_pos - (delta_px / camera.zoom.x)
@@ -392,6 +414,17 @@ func _start_drag(g: Node2D) -> void:
 		g.is_grabbed = true
 	if "grabbed_glyph" in cursor:
 		cursor.grabbed_glyph = g
+
+## Copies a number down and to the right: off its row, further down if that spot is taken.
+func _duplicate(g: Node2D) -> void:
+	var before := _glyph_list()
+	var step: float = g.radius * 1.5
+	var c: Node2D = spawn_glyph(g.text, g.global_position + Vector2(step, step))
+	while glyphs_container.get_children().any(func(o): return o != c and not o.is_queued_for_deletion() \
+			and (c.global_position.distance_to(o.global_position) <= c.radius * 2.0 \
+			or (absf(c.global_position.y - o.global_position.y) < step - 1.0 and _gap_between(c, o) < 0.0))):
+		c.global_position.y += step
+	_record(before)
 
 ## Lets go of the held glyph where it is.
 func _end_drag() -> void:
