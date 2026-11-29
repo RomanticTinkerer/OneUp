@@ -5,8 +5,19 @@ const AGE_SCENE := "res://ui/age.tscn"
 const SETTINGS_SCENE := "res://ui/settings.tscn"
 const MAIN_SCENE := "res://main.tscn"
 const Maths := preload("res://math.gd")
+const FONT := preload("res://fonts/LiberationSerif-Regular.ttf")
+const DOTS := preload("res://dots.gdshader")  # the canvas background
+const ZOOM := 1.3  # a bit closer than the canvas
+const DRIFT := Vector2(18, -7)  # world units per second
+# Centre of the arc the buttons sit on, measured from the middle of the screen.
+const ARC_CENTRE := Vector2(64, 6)
+const ORBIT := 292.0
+const ORBIT_GAP := 24.0  # from the orbit line to a button's left edge
+const ACCENT := Color(0.42, 0.88, 0.92)
 const MONTHS := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
+var _dots := ShaderMaterial.new()
+var _cruise := 0.0  # seconds of drift so far
 var _list: VBoxContainer
 var _load_btn: Button
 var _rename_btn: Button
@@ -25,65 +36,167 @@ func _ready() -> void:
 	_refresh()
 
 func _build() -> void:
-	var bg := ColorRect.new()
-	bg.color = Color("08080b")
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
+	_build_background()
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.anchor_bottom = 1.0
+	margin.offset_right = 540
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for side in ["left", "right"]:
-		margin.add_theme_constant_override("margin_" + side, 72)
+		margin.add_theme_constant_override("margin_" + side, 66)
 	for side in ["top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 48)
+		margin.add_theme_constant_override("margin_" + side, 56)
 	add_child(margin)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 24)
+	col.add_theme_constant_override("separation", 28)
 	margin.add_child(col)
 
 	var title := Label.new()
 	title.text = "One Up"
-	title.add_theme_font_size_override("font_size", 80)
-	col.add_child(title)
+	title.add_theme_font_size_override("font_size", 96)
+	var title_box := MarginContainer.new()
+	title_box.add_theme_constant_override("margin_left", 6)  # lines up with the rows
+	title_box.add_child(title)
+	col.add_child(title_box)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var inset := StyleBoxEmpty.new()  # room for the focus outline
+	inset.set_content_margin_all(6)
+	scroll.add_theme_stylebox_override("panel", inset)
 	col.add_child(scroll)
 
 	_list = VBoxContainer.new()
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_list.add_theme_constant_override("separation", 10)
+	_list.add_theme_constant_override("separation", 12)
 	scroll.add_child(_list)
 
 	_status = Label.new()
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.add_theme_font_size_override("font_size", 20)
 	_status.add_theme_color_override("font_color", Color(0.6, 0.6, 0.66))
 	col.add_child(_status)
 
-	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 12)
-	col.add_child(bar)
-	bar.add_child(_button("New", _on_new))
-	_load_btn = _button("Load", _on_load)
-	bar.add_child(_load_btn)
-	_rename_btn = _button("Rename", _on_rename)
-	bar.add_child(_rename_btn)
-	_delete_btn = _button("Delete", _on_delete)
-	bar.add_child(_delete_btn)
-	var gap := Control.new()
-	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bar.add_child(gap)
-	bar.add_child(_button("Settings", _on_settings))
-	bar.add_child(_button("Quit", _on_quit))
+	_build_buttons()  # after the list, so tabbing goes rows first
 
-func _button(text: String, action: Callable) -> Button:
+## The canvas's own dot grid, with a shade on the left so the title and list stay readable.
+func _build_background() -> void:
+	var bg := ColorRect.new()
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_dots.shader = DOTS
+	bg.material = _dots
+	add_child(bg)
+	_process(0.0)
+
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.6, 1.0])
+	fade.colors = PackedColorArray([Color(0, 0, 0, 0.55), Color(0, 0, 0, 0.35), Color(0, 0, 0, 0)])
+	var tex := GradientTexture2D.new()
+	tex.gradient = fade
+	var shade := TextureRect.new()
+	shade.texture = tex
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shade.anchor_right = 0.6
+	shade.anchor_bottom = 1.0
+	add_child(shade)
+
+## Cruises across the grid: a steady glide plus a slow zoom swell.
+func _process(delta: float) -> void:
+	if not Settings.get_value("reduce_motion", false):
+		_cruise += delta
+	_dots.set_shader_parameter("cam_pos", DRIFT * _cruise)
+	_dots.set_shader_parameter("cam_zoom", ZOOM + 0.12 * sin(_cruise * TAU / 24.0))
+	_dots.set_shader_parameter("screen_size", get_viewport_rect().size)
+
+## A column of console keys on a gentle arc, with a thin orbit line beside them.
+func _build_buttons() -> void:
+	var orbit := Control.new()
+	orbit.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	orbit.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(orbit)
+
+	var spaced := FontVariation.new()
+	spaced.base_font = FONT
+	spaced.spacing_glyph = 4
+	var new_btn := _place("New", _on_new, -190, Vector2(260, 84), 40, spaced)
+	_load_btn = _place("Load", _on_load, -82, Vector2(220, 56), 28, spaced)
+	_rename_btn = _place("Rename", _on_rename, -12, Vector2(220, 56), 28, spaced)
+	_delete_btn = _place("Delete", _on_delete, 58, Vector2(220, 56), 28, spaced)
+	var settings := _place("Settings", _on_settings, 154, Vector2(190, 46), 22, spaced)
+	var quit := _place("Quit", _on_quit, 216, Vector2(190, 46), 22, spaced)
+	var keys: Array[Button] = [new_btn, _load_btn, _rename_btn, _delete_btn, settings, quit]
+
+	orbit.draw.connect(func() -> void:
+		var centre := orbit.size / 2 + ARC_CENTRE
+		orbit.draw_arc(centre, ORBIT, -0.86, 0.86, 96, Color(1, 1, 1, 0.16), 1.0, true)
+		for b in keys:  # a node on the line next to each button
+			var y := b.position.y + b.size.y / 2 - centre.y
+			orbit.draw_circle(centre + Vector2(_orbit_x(y), y), 3.0, Color(0.85, 0.89, 1.0, 0.75), true, -1.0, true)
+	)
+
+## x of the orbit line, relative to the arc centre, at height y.
+func _orbit_x(y: float) -> float:
+	return sqrt(ORBIT * ORBIT - y * y)
+
+## `y` is the button's middle, measured from the arc centre.
+func _place(text: String, action: Callable, y: float, min_size: Vector2, font_size: int, font: Font) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(150, 64)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.add_theme_font_override("font", font)
+	b.add_theme_font_size_override("font_size", font_size)
+	_style(b, 22 if min_size.y > 60 else 14, 0.78 if text == "New" else 0.4)
 	b.pressed.connect(action)
+	b.set_anchors_preset(Control.PRESET_CENTER)
+	var corner := ARC_CENTRE + Vector2(_orbit_x(y) + ORBIT_GAP, y - min_size.y / 2)
+	b.offset_left = corner.x
+	b.offset_top = corner.y
+	b.offset_right = corner.x + min_size.x
+	b.offset_bottom = corner.y + min_size.y
+	# Hover or keyboard focus runs an accent line back to the orbit.
+	b.draw.connect(func() -> void:
+		if _lit(b):
+			b.draw_line(Vector2(-ORBIT_GAP, b.size.y / 2), Vector2(0, b.size.y / 2), ACCENT, 2.0)
+			b.draw_rect(Rect2(8, 10, 3, b.size.y - 20), ACCENT)
+	)
+	add_child(b)
 	return b
+
+func _lit(b: Button) -> bool:
+	return not b.disabled and (b.is_hovered() or b.has_focus(true))
+
+## Console key: thin outline, two cut corners, almost no fill. Only used on this screen.
+func _style(b: Button, cut: int, edge: float) -> void:
+	var looks := {  # state: [outline, fill]
+		"normal": [Color(0.82, 0.86, 1.0, edge), Color(0.02, 0.02, 0.035, 0.55)],
+		"hover": [Color(1, 1, 1, 0.92), Color(0.10, 0.13, 0.18, 0.65)],
+		"pressed": [ACCENT, Color(0.07, 0.19, 0.22, 0.75)],
+		"hover_pressed": [ACCENT, Color(0.09, 0.23, 0.26, 0.8)],
+		"disabled": [Color(0.82, 0.86, 1.0, 0.15), Color(0.02, 0.02, 0.035, 0.4)],
+		"focus": [ACCENT, Color.TRANSPARENT],
+	}
+	for state in looks:
+		var sb := StyleBoxFlat.new()
+		sb.border_color = looks[state][0]
+		sb.bg_color = looks[state][1]
+		sb.set_border_width_all(1)
+		sb.corner_radius_top_left = cut
+		sb.corner_radius_bottom_right = cut
+		sb.corner_detail = 1  # one segment per corner: a straight cut, not a curve
+		sb.content_margin_left = 24
+		sb.content_margin_right = 20
+		if state == "focus":  # a second outline just outside, easy to spot from the keyboard
+			sb.draw_center = false
+			sb.set_border_width_all(2)
+			sb.set_expand_margin_all(5)
+			sb.corner_radius_top_left = cut + 3
+			sb.corner_radius_bottom_right = cut + 3
+		b.add_theme_stylebox_override(state, sb)
+	b.add_theme_color_override("font_disabled_color", Color(0.82, 0.86, 1.0, 0.32))
+	b.add_theme_color_override("font_pressed_color", Color.WHITE)
 
 func _cell(text: String, size: int, bright: bool) -> Label:
 	var l := Label.new()
@@ -105,29 +218,41 @@ func _refresh() -> void:
 	if saves.is_empty():
 		var empty := Label.new()
 		empty.text = "Nothing here yet. Press New to start."
+		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		empty.add_theme_color_override("font_color", Color(0.6, 0.6, 0.66))
 		_list.add_child(empty)
 	for s in saves:
 		var b := Button.new()
 		b.toggle_mode = true
 		b.button_group = _group
-		b.custom_minimum_size = Vector2(0, 76)
+		b.custom_minimum_size = Vector2(0, 84)
+		_style(b, 16, 0.2)
+		b.draw.connect(func() -> void:
+			if b.button_pressed or _lit(b):
+				b.draw_rect(Rect2(8, 12, 3, b.size.y - 24), ACCENT)
+		)
 		b.pressed.connect(_on_row.bind(str(s["id"])))
 		b.gui_input.connect(_on_row_input.bind(str(s["id"])))
 		_list.add_child(b)
-		var row := HBoxContainer.new()
-		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		row.offset_left = 24
-		row.offset_right = -24
-		row.add_theme_constant_override("separation", 24)
-		b.add_child(row)
+		var lines := VBoxContainer.new()
+		lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lines.alignment = BoxContainer.ALIGNMENT_CENTER
+		lines.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		lines.offset_left = 24
+		lines.offset_right = -20
+		lines.add_theme_constant_override("separation", 2)
+		b.add_child(lines)
 		var name_cell := _cell(str(s["name"]), 30, true)
-		name_cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_cell.clip_text = true
-		row.add_child(name_cell)
-		row.add_child(_cell(_group_name(s["age"]), 24, false))
-		row.add_child(_cell(_date(s["updated"]), 24, false))
+		name_cell.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		lines.add_child(name_cell)
+		var details := HBoxContainer.new()
+		details.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lines.add_child(details)
+		var age_cell := _cell(_group_name(s["age"]), 19, false)
+		age_cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		details.add_child(age_cell)
+		details.add_child(_cell(_date(s["updated"]), 19, false))
 		_buttons[str(s["id"])] = b
 	_selected = keep if _buttons.has(keep) else ""
 	if _selected != "":
