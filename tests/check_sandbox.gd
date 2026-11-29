@@ -123,16 +123,17 @@ func _run() -> void:
 		await physics_frame
 		moved = maxf(moved, five.global_position.length())
 	_check(moved < 0.5, "slow approach leaves the glyph still", "moved %.2f px" % moved)
-	# Control: proves the check above can fail, and that bumping still works.
-	five.global_position = Vector2.ZERO
-	five.velocity = Vector2.ZERO
+	# The squash proves the fast swing really hit, so "did not move" means something.
 	await _park_cursor(Vector2(-200, 0))
 	_motion(Vector2(200, 0))
 	moved = 0.0
+	var squashed := 0.0
 	for i in 60:
 		await physics_frame
 		moved = maxf(moved, five.global_position.length())
-	_check(moved > 5.0, "fast swing still bumps the glyph", "moved %.2f px" % moved)
+		squashed = maxf(squashed, five._squash_scale.distance_to(Vector2.ONE))
+	_check(squashed > 0.1, "fast swing squashes the glyph", "squash %.2f" % squashed)
+	_check(moved < 0.5, "fast swing leaves the glyph still", "moved %.2f px" % moved)
 
 	print("11. Esc mid-drag")
 	_cursor.set_physics_process(false)

@@ -318,7 +318,7 @@ func _finish_drag() -> void:
 			if between != null:
 				between.queue_free()
 			target.text = str(res.get("text", target.text))
-			target.bump(Vector2.UP * 60.0)
+			target.squash(0.13)
 			g.queue_free()
 			return
 		else:

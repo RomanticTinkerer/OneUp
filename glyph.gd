@@ -1,6 +1,6 @@
 extends Node2D
 ## One number or operator glyph.
-## Handles pulse, hover, lean, squash, slide, shake, and display formatting.
+## Handles pulse, hover, lean, squash, shake, and display formatting.
 
 const Maths := preload("res://math.gd")
 
@@ -9,7 +9,6 @@ const Maths := preload("res://math.gd")
 		text = val
 		_update_display()
 
-var velocity: Vector2 = Vector2.ZERO
 var is_hovered: bool = false
 var is_grabbed: bool = false
 var radius: float = 36.0
@@ -51,23 +50,11 @@ func _process(delta: float) -> void:
 	_time_accum += delta
 	_update_motion(delta)
 
-func _physics_process(delta: float) -> void:
-	if not is_grabbed and velocity.length_squared() > 1.0:
-		if not _reduce_motion:
-			global_position += velocity * delta
-			velocity = velocity.move_toward(Vector2.ZERO, 650.0 * delta)
-		else:
-			velocity = Vector2.ZERO
-	else:
-		velocity = Vector2.ZERO
-
-func bump(impulse: Vector2) -> void:
+## Squashes in place. The glyph never moves.
+func squash(amount: float = 0.35) -> void:
 	if _reduce_motion or is_grabbed:
 		return
-	velocity += impulse
-	var speed: float = impulse.length()
-	var s: float = clampf(speed / 450.0, 0.1, 0.35)
-	_squash_scale = Vector2(1.0 + s, 1.0 - s)
+	_squash_scale = Vector2(1.0 + amount, 1.0 - amount)
 	var tw: Tween = create_tween().set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
 	tw.tween_property(self, "_squash_scale", Vector2.ONE, 0.35)
 

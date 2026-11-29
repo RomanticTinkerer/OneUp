@@ -1,6 +1,6 @@
 extends Node2D
 ## The current operator sign is the cursor. It follows the mouse on a spring
-## and bumps glyphs with physical impulse when moved quickly.
+## and bounces off glyphs when moved quickly. The glyphs stay put.
 
 const Maths := preload("res://math.gd")
 const GLYPH_SCENE := preload("res://glyph.tscn")
@@ -104,11 +104,8 @@ func _check_bumps(prev_pos: Vector2) -> void:
 		var r_sum: float = radius + g_radius
 		var dist: float = global_position.distance_to(g.global_position)
 		if dist < r_sum and prev_pos.distance_to(g.global_position) >= r_sum:
-			var normal: Vector2 = (g.global_position - global_position).normalized()
-			if normal == Vector2.ZERO:
-				normal = Vector2.RIGHT
-			if g.has_method("bump"):
-				g.bump(normal * speed * 0.85)
+			if g.has_method("squash"):
+				g.squash()
 			# Knock back cursor
 			velocity = -velocity * 0.45
 			_bounce(Vector2(1.35, 0.7))

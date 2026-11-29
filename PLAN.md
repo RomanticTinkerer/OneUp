@@ -43,7 +43,7 @@ The age and the switched-on operators live in the save, not globally. So two sib
 
 - **Pulse.** Every glyph breathes a little (scale and glow). Numbers from 1 to 10 pulse their own value: a `3` goes beat, beat, beat, rest. So little kids can count along. Bigger numbers just breathe slowly. Each glyph starts at a random phase so the screen doesn't throb in sync.
 - **Reacts to the cursor.** Get close and a glyph leans toward the cursor and glows brighter. Hover it and it grows a bit.
-- **Bouncy cursor.** We hide the system cursor and draw our own: the current operator sign (`+`, `×`, `√`...) is the cursor. It chases the real mouse on a spring. Swing it into a glyph without grabbing and they bump. The cursor gets knocked back a little and springs home, the glyph squashes and slides away, slowing to a stop. Fast swings hit harder.
+- **Bouncy cursor.** We hide the system cursor and draw our own: the current operator sign (`+`, `×`, `√`...) is the cursor. It chases the real mouse on a spring. Swing it fast into a glyph without grabbing and they bump. The cursor bounces back a little and springs home. The glyph squashes but stays put.
 - **Pop and shake.** New glyphs pop in. Anything that doesn't work (`÷ 0`, splitting a prime) makes the glyph shake its head with a short hint.
 - **Reduce motion** in settings turns off pulse, lean and bounce. **Use system cursor** brings the normal pointer back. These stay for accessibility.
 
@@ -117,7 +117,7 @@ oneup/
   project.godot
   main.tscn, main.gd        camera, input, spawning, operator wheel, rows, merge/split wiring
   dots.gdshader             the void with parallax dots
-  glyph.tscn, glyph.gd      one glyph: pulse, lean, hover, squash, slide
+  glyph.tscn, glyph.gd      one glyph: pulse, lean, hover, squash
   cursor.gd                 the springy cursor and bumping
   math.gd                   values, row evaluator, split, merge, age groups
   settings.gd               autoload: global settings (ConfigFile)
