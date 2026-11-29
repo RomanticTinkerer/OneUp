@@ -6,6 +6,10 @@ extends RefCounted
 
 const INT64_MAX: int = 9223372036854775807
 const INT64_MIN: int = -9223372036854775807 - 1
+## Bigger floats can't be written out and read back, so they count as "too big".
+const FLOAT_LIMIT: float = 1e308
+const FUNCTIONS: Array = ["√", "abs", "sin", "cos", "tan", "log", "ln"]
+const TOO_BIG := "that number is too big"
 
 const OPERATORS: Array = [
 	{"id": "+", "label": "+", "group": "tiny"},
@@ -119,92 +123,111 @@ static func merge(a: String, op: String, b: String) -> Dictionary:
 	return eval_row([a, op, b])
 
 static func split(text: String, op: String) -> Dictionary:
-	if text.begins_with("≈") or text.contains("i"):
-		return {"ok": false, "error": "can't split approximate or complex numbers"}
-	var norm_op = "−" if op == "-" else op
 	var num = _parse_number(text)
 	if not num.get("ok", false):
-		return {"ok": false, "error": "invalid number"}
+		return _fail("that isn't a number I can split")
+	if num.approx:
+		return _fail("numbers with ≈ can't be split")
+	if num.im_n != 0:
+		return _fail("numbers with i can't be split")
+	var norm_op = "−" if op == "-" else op
+	if not norm_op in ["+", "−", "×", "÷", "^", "√"]:
+		return _fail(_label(op) + " can't split numbers")
+	var n: int = num.re_n
+	var shown := _format_value(num)
+	var cant: String = shown + " can't be split with " + norm_op
+	var too_big: String = "that number is too big to split with " + norm_op
+
+	if norm_op == "÷":
+		if num.re_d > 1:
+			return _split_ok([str(n), "÷", str(num.re_d)])
+		var twice = _safe_mul(n, 2)
+		if not twice.ok:
+			return _fail(too_big)
+		return _split_ok([str(twice.val), "÷", "2"])
+
+	if num.re_d != 1:
+		return _fail("only whole numbers can be split with " + norm_op)
 
 	if norm_op == "×":
-		if num.approx or num.im_n != 0 or num.re_d != 1:
-			return {"ok": false, "error": "can only split whole numbers with ×"}
-		var n: int = num.re_n
 		if n <= 1:
-			return {"ok": false, "error": str(n) + " can't be split with ×"}
-		var p = -1
-		if n % 2 == 0:
-			p = 2
-		else:
-			var d = 3
-			while d * d <= n:
-				if n % d == 0:
-					p = d
-					break
-				d += 2
+			return _fail(cant)
+		var p = 2 if n % 2 == 0 else -1
+		var d = 3
+		# ponytail: trial division stops at 1e6 so a huge number can't freeze the game.
+		# That settles everything up to 1e12. Use Pollard rho if kids need more.
+		while p == -1 and d <= 1000000 and d <= n / d:
+			if n % d == 0:
+				p = d
+			d += 2
 		if p == -1:
-			return {"ok": false, "error": str(n) + " is prime, it can't be split with ×"}
-		var q: int = n / p
-		return {"ok": true, "tokens": [str(q), "×", str(p)], "pulled": 2}
+			if d <= n / d:
+				return _fail(too_big)
+			return _fail(shown + " is prime, it can't be split with ×")
+		return _split_ok([str(n / p), "×", str(p)])
 
-	elif norm_op == "+":
-		if num.approx or num.im_n != 0 or num.re_d != 1:
-			return {"ok": false, "error": "can only split integers with +"}
-		var n: int = num.re_n
+	if norm_op == "+":
 		if n <= 1:
-			return {"ok": false, "error": str(n) + " can't be split with +"}
-		return {"ok": true, "tokens": [str(n - 1), "+", "1"], "pulled": 2}
+			return _fail(cant)
+		return _split_ok([str(n - 1), "+", "1"])
 
-	elif norm_op == "−":
-		if num.approx or num.im_n != 0 or num.re_d != 1:
-			return {"ok": false, "error": "can only split integers with −"}
-		var n: int = num.re_n
-		return {"ok": true, "tokens": [str(n + 1), "−", "1"], "pulled": 2}
+	if norm_op == "−":
+		var up = _safe_add(n, 1)
+		if not up.ok:
+			return _fail(too_big)
+		return _split_ok([str(up.val), "−", "1"])
 
-	elif norm_op == "÷":
-		if num.approx or num.im_n != 0:
-			return {"ok": false, "error": "can only split rationals with ÷"}
-		if num.re_d > 1:
-			return {"ok": true, "tokens": [str(num.re_n), "÷", str(num.re_d)], "pulled": 2}
-		else:
-			return {"ok": true, "tokens": [str(num.re_n * 2), "÷", "2"], "pulled": 2}
+	if norm_op == "^":
+		# Biggest power first, so the base is the smallest one. n < 2^63, so k <= 62.
+		for k in range(62, 1, -1):
+			var root := int(round(pow(float(n), 1.0 / k))) if n > 1 else 0
+			for b in [root - 1, root, root + 1]:
+				if b >= 2 and _int_pow(b, k) == n:
+					return _split_ok([str(b), "^", str(k)])
+		return _fail(cant)
 
-	elif norm_op == "^":
-		if num.approx or num.im_n != 0 or num.re_d != 1:
-			return {"ok": false, "error": "can only split integers with ^"}
-		var n: int = num.re_n
-		if n <= 1:
-			return {"ok": false, "error": str(n) + " can't be split with ^"}
-		var found_b = -1
-		var found_k = -1
-		var b = 2
-		while b * b <= n:
-			var temp = n
-			var k = 0
-			while temp % b == 0:
-				temp /= b
-				k += 1
-			if temp == 1 and k >= 2:
-				found_b = b
-				found_k = k
-				break
-			b += 1
-		if found_b != -1:
-			return {"ok": true, "tokens": [str(found_b), "^", str(found_k)], "pulled": 2}
-		return {"ok": false, "error": str(n) + " is not a perfect power, it can't be split with ^"}
+	if n < 0:
+		return _fail("√ can't split numbers below 0")
+	var sq = _safe_mul(n, n)
+	if not sq.ok:
+		return _fail(too_big)
+	return {"ok": true, "tokens": ["√", str(sq.val)], "pulled": 1}
 
-	elif norm_op == "√":
-		if num.approx or num.im_n != 0 or num.re_d != 1:
-			return {"ok": false, "error": "can only split integers with √"}
-		var n: int = num.re_n
-		if n < 0:
-			return {"ok": false, "error": "cannot split negative number with √"}
-		var sq = _safe_mul(n, n)
-		if not sq.ok:
-			return {"ok": false, "error": "number too large to split with √"}
-		return {"ok": true, "tokens": ["√", str(sq.val)], "pulled": 1}
+static func _split_ok(tokens: Array) -> Dictionary:
+	return {"ok": true, "tokens": tokens, "pulled": 2}
 
-	return {"ok": false, "error": "can't split with " + op}
+## base^k as an int, or -1 if it doesn't fit.
+static func _int_pow(base: int, k: int) -> int:
+	var out := 1
+	for _n in range(k):
+		var m = _safe_mul(out, base)
+		if not m.ok:
+			return -1
+		out = m.val
+	return out
+
+static func _fail(error: String) -> Dictionary:
+	return {"ok": false, "error": error}
+
+static func _label(op: String) -> String:
+	if op == "abs":
+		return "|x|"
+	return op.trim_prefix("u")
+
+static func _missing(op: String) -> Dictionary:
+	if _is_binary_op(op):
+		return _fail(op + " needs a number on both sides")
+	return _fail(_label(op) + " needs a number after it")
+
+static func _bad_token(tok: String) -> Dictionary:
+	var parts := tok.split("/")
+	if parts.size() == 2 and parts[1].is_valid_int() and parts[1].lstrip("+-0").is_empty():
+		return _fail("can't divide by 0")
+	var short := tok if tok.length() <= 12 else tok.left(12) + "…"
+	var bare := tok.lstrip("≈+-−. ")
+	if not bare.is_empty() and "0123456789".contains(bare[0]) and bare.replace("/", "").is_valid_float():
+		return _fail(TOO_BIG)
+	return _fail("I don't know what " + short + " means")
 
 static func eval_row(tokens: Array) -> Dictionary:
 	var raw: Array = []
@@ -213,18 +236,15 @@ static func eval_row(tokens: Array) -> Dictionary:
 		if not s.is_empty():
 			raw.append(s)
 
-	if raw.is_empty():
-		return {"ok": false, "error": "empty row"}
-
-	if raw[-1] == "=":
+	if not raw.is_empty() and raw[-1] == "=":
 		raw.pop_back()
 
 	if raw.is_empty():
-		return {"ok": false, "error": "empty row"}
+		return _fail("there's nothing to work out yet")
 
 	for s in raw:
 		if s == "=":
-			return {"ok": false, "error": "unexpected ="}
+			return _fail("= can only go at the end")
 
 	# Normalize ASCII aliases
 	for i in range(raw.size()):
@@ -243,36 +263,37 @@ static func eval_row(tokens: Array) -> Dictionary:
 				with_mul.append("×")
 		with_mul.append(tok)
 
-	# Identify unary minus / plus
+	# Check the order of things and mark unary minus / plus. After this pass
+	# every operator is sure to have its numbers.
 	var stream: Array = []
-	for i in range(with_mul.size()):
-		var tok: String = with_mul[i]
-		if tok == "-" or tok == "−":
-			var is_unary = false
-			if stream.is_empty():
-				is_unary = true
-			else:
-				var prev: String = stream[-1]
-				if prev == "(" or _is_binary_op(prev) or _is_prefix_op(prev):
-					is_unary = true
-			if is_unary:
-				stream.append("u−")
-			else:
-				stream.append("−")
-		elif tok == "+":
-			var is_unary = false
-			if stream.is_empty():
-				is_unary = true
-			else:
-				var prev: String = stream[-1]
-				if prev == "(" or _is_binary_op(prev) or _is_prefix_op(prev):
-					is_unary = true
-			if is_unary:
-				stream.append("u+")
-			else:
-				stream.append("+")
-		else:
-			stream.append(tok)
+	var want_number := true
+	for tok: String in with_mul:
+		var sym: String = "−" if tok == "-" else tok
+		if want_number:
+			if sym == "−" or sym == "+":
+				stream.append("u" + sym)
+				continue
+			if sym == ")" and not stream.is_empty():
+				if stream[-1] == "(":
+					return _fail("( ) needs a number inside")
+				return _missing(stream[-1])
+			if _is_binary_op(sym):
+				return _missing(sym)
+			if sym == "!" or sym == "%":
+				return _fail(sym + " needs a number before it")
+			if sym == ")":
+				return _fail("a ) is missing its (")
+			want_number = sym == "(" or _is_prefix_op(sym)
+		elif _is_binary_op(sym):
+			want_number = true
+		elif not sym in ["!", "%", ")"]:
+			return _bad_token(sym)
+		stream.append(sym)
+
+	if want_number:
+		if stream[-1] == "(":
+			return _fail("a ( is missing its )")
+		return _missing(stream[-1])
 
 	# Shunting-yard evaluation
 	var values: Array = []
@@ -280,15 +301,11 @@ static func eval_row(tokens: Array) -> Dictionary:
 
 	for tok in stream:
 		if tok == "!":
-			if values.is_empty():
-				return {"ok": false, "error": "malformed row"}
 			var v = values.pop_back()
 			var res = _eval_factorial(v)
 			if not res.ok: return res
 			values.push_back(res.val)
 		elif tok == "%":
-			if values.is_empty():
-				return {"ok": false, "error": "malformed row"}
 			var v = values.pop_back()
 			var res = _eval_percent(v)
 			if not res.ok: return res
@@ -301,9 +318,16 @@ static func eval_row(tokens: Array) -> Dictionary:
 				var res = _eval_op(op, values)
 				if not res.ok: return res
 			if ops.is_empty():
-				return {"ok": false, "error": "unbalanced parens"}
+				return _fail("a ) is missing its (")
 			ops.pop_back()
-		elif _is_op(tok):
+			# sin(x)^2 means (sin x)^2, so a function grabs its brackets right away.
+			if not ops.is_empty() and ops[-1] in FUNCTIONS:
+				var res = _eval_op(ops.pop_back(), values)
+				if not res.ok: return res
+		elif _is_prefix_op(tok):
+			# Nothing before a prefix op can be finished yet (2 ^ −2).
+			ops.push_back(tok)
+		elif _is_binary_op(tok):
 			var prec = _op_prec(tok)
 			var assoc = _op_assoc(tok)
 			while not ops.is_empty() and ops[-1] != "(":
@@ -319,18 +343,15 @@ static func eval_row(tokens: Array) -> Dictionary:
 		else:
 			var parsed = _parse_number(tok)
 			if not parsed.get("ok", false):
-				return {"ok": false, "error": "unknown token: " + tok}
+				return _bad_token(tok)
 			values.push_back(parsed)
 
 	while not ops.is_empty():
 		var op: String = ops.pop_back()
 		if op == "(":
-			return {"ok": false, "error": "unbalanced parens"}
+			return _fail("a ( is missing its )")
 		var res = _eval_op(op, values)
 		if not res.ok: return res
-
-	if values.size() != 1:
-		return {"ok": false, "error": "malformed row"}
 
 	return {"ok": true, "text": _format_value(values[0])}
 
@@ -340,23 +361,20 @@ static func _can_precede_mul(tok: String) -> bool:
 	return tok == ")" or tok == "!" or tok == "%" or is_number(tok)
 
 static func _can_follow_mul(tok: String) -> bool:
-	return tok == "(" or tok in ["√", "abs", "sin", "cos", "tan", "log", "ln"] or is_number(tok)
+	return tok == "(" or tok in FUNCTIONS or is_number(tok)
 
 static func _is_binary_op(tok: String) -> bool:
 	return tok in ["+", "−", "×", "÷", "^"]
 
 static func _is_prefix_op(tok: String) -> bool:
-	return tok in ["u−", "u+", "√", "abs", "sin", "cos", "tan", "log", "ln"]
-
-static func _is_op(tok: String) -> bool:
-	return _is_binary_op(tok) or _is_prefix_op(tok)
+	return tok == "u−" or tok == "u+" or tok in FUNCTIONS
 
 static func _op_prec(op: String) -> int:
 	if op == "+" or op == "−":
 		return 1
 	elif op == "×" or op == "÷":
 		return 2
-	elif op in ["u−", "u+", "√", "abs", "sin", "cos", "tan", "log", "ln"]:
+	elif _is_prefix_op(op):
 		return 3
 	elif op == "^":
 		return 4
@@ -364,25 +382,30 @@ static func _op_prec(op: String) -> int:
 
 static func _op_assoc(op: String) -> int:
 	# 0 = LEFT, 1 = RIGHT
-	if op in ["u−", "u+", "√", "abs", "sin", "cos", "tan", "log", "ln", "^"]:
+	if _is_prefix_op(op) or op == "^":
 		return 1
 	return 0
 
 static func _eval_op(op: String, values: Array) -> Dictionary:
+	var res: Dictionary
 	if _is_prefix_op(op):
-		if values.is_empty():
-			return {"ok": false, "error": "missing operand for " + op}
-		var val = values.pop_back()
-		return _eval_unary(op, val, values)
+		res = _eval_unary(op, values.pop_back(), values)
 	else:
-		if values.size() < 2:
-			return {"ok": false, "error": "missing operand for " + op}
 		var b = values.pop_back()
 		var a = values.pop_back()
-		var res = _eval_binary(op, a, b)
-		if not res.ok: return res
-		values.push_back(res.val)
-		return {"ok": true}
+		res = _eval_binary(op, a, b)
+		if res.ok:
+			values.push_back(res.val)
+	if not res.ok:
+		return res
+	# Stop inf and nan here, before a later step can turn them into a fake answer.
+	var top: Dictionary = values[-1]
+	if top.approx and not (_in_range(top.re) and _in_range(top.im)):
+		return _fail(TOO_BIG)
+	return {"ok": true}
+
+static func _in_range(f: float) -> bool:
+	return is_finite(f) and absf(f) <= FLOAT_LIMIT
 
 static func _eval_unary(op: String, val: Dictionary, values: Array) -> Dictionary:
 	if op == "u+":
@@ -427,7 +450,7 @@ static func _eval_unary(op: String, val: Dictionary, values: Array) -> Dictionar
 		if not res.ok: return res
 		values.push_back(res.val)
 		return {"ok": true}
-	return {"ok": false, "error": "unknown unary op: " + op}
+	return _bad_token(op)
 
 static func _eval_binary(op: String, a: Dictionary, b: Dictionary) -> Dictionary:
 	if op == "+":
@@ -440,7 +463,7 @@ static func _eval_binary(op: String, a: Dictionary, b: Dictionary) -> Dictionary
 		return _div(a, b)
 	elif op == "^":
 		return _pow(a, b)
-	return {"ok": false, "error": "unknown binary op: " + op}
+	return _bad_token(op)
 
 # --- Value creation and reduction ---
 
@@ -519,12 +542,12 @@ static func _apply_snap(val: Dictionary) -> Dictionary:
 static func _safe_add(a: int, b: int) -> Dictionary:
 	if b > 0 and a > INT64_MAX - b: return {"ok": false}
 	if b < 0 and a < INT64_MIN - b: return {"ok": false}
-	return {"ok": true, "val": a + b}
+	return _checked(a + b)
 
 static func _safe_sub(a: int, b: int) -> Dictionary:
 	if b < 0 and a > INT64_MAX + b: return {"ok": false}
 	if b > 0 and a < INT64_MIN + b: return {"ok": false}
-	return {"ok": true, "val": a - b}
+	return _checked(a - b)
 
 static func _safe_mul(a: int, b: int) -> Dictionary:
 	if a == 0 or b == 0: return {"ok": true, "val": 0}
@@ -537,9 +560,12 @@ static func _safe_mul(a: int, b: int) -> Dictionary:
 		if b > 0:
 			if a < INT64_MIN / b: return {"ok": false}
 		else:
-			if a == INT64_MIN or b == INT64_MIN: return {"ok": false}
 			if a < INT64_MAX / b: return {"ok": false}
-	return {"ok": true, "val": a * b}
+	return _checked(a * b)
+
+## INT64_MIN counts as overflow: it can't be negated, and INT64_MIN / -1 crashes.
+static func _checked(v: int) -> Dictionary:
+	return {"ok": v != INT64_MIN, "val": v}
 
 # --- Rational arithmetic ---
 
@@ -672,106 +698,65 @@ static func _div(a: Dictionary, b: Dictionary) -> Dictionary:
 	var a_im = _to_float_im(a)
 	var b_re = _to_float_re(b)
 	var b_im = _to_float_im(b)
-	var denom = b_re * b_re + b_im * b_im
-	if denom == 0.0:
-		return {"ok": false, "error": "can't divide by 0"}
-	var re = (a_re * b_re + a_im * b_im) / denom
-	var im = (a_im * b_re - a_re * b_im) / denom
+	var re: float
+	var im: float
+	if a_im == 0.0 and b_im == 0.0:
+		# Plain division: b² would overflow or vanish for very big or small b.
+		re = a_re / b_re
+		im = 0.0
+	else:
+		var denom = b_re * b_re + b_im * b_im
+		if denom == 0.0:
+			return _fail("can't divide by 0")
+		re = (a_re * b_re + a_im * b_im) / denom
+		im = (a_im * b_re - a_re * b_im) / denom
 	var ovf: bool = a.get("overflow", false) or b.get("overflow", false) or (not a.approx and not b.approx)
 	return {"ok": true, "val": _make_approx(re, im, ovf)}
 
 static func _pow(a: Dictionary, b: Dictionary) -> Dictionary:
-	var is_b_int = false
-	var k = 0
-	if not b.approx and b.im_n == 0 and b.re_d == 1:
-		is_b_int = true
-		k = b.re_n
-	elif b.approx and b.im == 0.0 and abs(b.re) < 9e14 and abs(b.re - round(b.re)) < 1e-9:
-		is_b_int = true
-		k = int(round(b.re))
+	var exact_int: bool = not a.approx and not b.approx and b.im_n == 0 and b.re_d == 1
+	if exact_int:
+		var k: int = b.re_n
+		if k < 0 and a.re_n == 0 and a.im_n == 0:
+			return _fail("can't divide by 0")
+		# Square and multiply. Stops as soon as the numbers stop fitting.
+		var cur: Dictionary = a
+		var res: Dictionary = _make_exact(1)
+		var p: int = absi(k)
+		while p > 0 and not res.approx and not cur.approx:
+			if p % 2 == 1:
+				res = _mul(res, cur).val
+			p /= 2
+			if p > 0:
+				cur = _mul(cur, cur).val
+		if p == 0 and not res.approx:
+			if k < 0:
+				return _div(_make_exact(1), res)
+			return {"ok": true, "val": res}
 
-	if is_b_int:
-		if k == 0:
-			return {"ok": true, "val": _make_exact(1, 1, 0, 1)}
-		if k < 0:
-			if (not a.approx and a.re_n == 0 and a.im_n == 0) or (a.approx and a.re == 0.0 and a.im == 0.0):
-				return {"ok": false, "error": "can't divide by 0"}
-			var inv_b = _make_exact(-k, 1, 0, 1)
-			var pos_res = _pow(a, inv_b)
-			if not pos_res.ok: return pos_res
-			return _div(_make_exact(1, 1, 0, 1), pos_res.val)
-		# k > 0
-		if not a.approx:
-			if a.im_n == 0:
-				if k <= 62:
-					var cur_n = a.re_n
-					var cur_d = a.re_d
-					var res_n = 1
-					var res_d = 1
-					var p = k
-					var ovf = false
-					while p > 0:
-						if p % 2 == 1:
-							var m1 = _safe_mul(res_n, cur_n)
-							var m2 = _safe_mul(res_d, cur_d)
-							if not m1.ok or not m2.ok:
-								ovf = true
-								break
-							res_n = m1.val
-							res_d = m2.val
-						p /= 2
-						if p > 0:
-							var s1 = _safe_mul(cur_n, cur_n)
-							var s2 = _safe_mul(cur_d, cur_d)
-							if not s1.ok or not s2.ok:
-								ovf = true
-								break
-							cur_n = s1.val
-							cur_d = s2.val
-					if not ovf:
-						return {"ok": true, "val": _make_exact(res_n, res_d, 0, 1)}
-			else:
-				if k <= 50:
-					var cur = a
-					var res = _make_exact(1, 1, 0, 1)
-					var p = k
-					var ovf = false
-					while p > 0:
-						if p % 2 == 1:
-							var m = _mul(res, cur)
-							if m.val.approx:
-								ovf = true
-								break
-							res = m.val
-						p /= 2
-						if p > 0:
-							var s = _mul(cur, cur)
-							if s.val.approx:
-								ovf = true
-								break
-							cur = s.val
-					if not ovf:
-						return {"ok": true, "val": res}
-
-	# Float complex power: A^B = exp(B * ln(A))
 	var a_re = _to_float_re(a)
 	var a_im = _to_float_im(a)
 	var b_re = _to_float_re(b)
 	var b_im = _to_float_im(b)
+	# An exact whole power that didn't fit must stay ≈, never snap back.
+	var ovf: bool = a.get("overflow", false) or b.get("overflow", false) or exact_int
 	if a_re == 0.0 and a_im == 0.0:
 		if b_re > 0.0:
-			return {"ok": true, "val": _make_exact(0, 1, 0, 1)}
-		else:
-			return {"ok": false, "error": "can't divide by 0"}
+			return {"ok": true, "val": _make_exact(0)}
+		if b_re == 0.0 and b_im == 0.0:
+			return {"ok": true, "val": _make_exact(1)}
+		return _fail("can't divide by 0")
+	# Real answer: pow() has no leftover imaginary dust, unlike exp(b ln a).
+	if a_im == 0.0 and b_im == 0.0 and (a_re > 0.0 or b_re == round(b_re)):
+		return {"ok": true, "val": _make_approx(pow(a_re, b_re), 0.0, ovf)}
+	# Float complex power: A^B = exp(B * ln(A))
 	var r = sqrt(a_re * a_re + a_im * a_im)
 	var theta = atan2(a_im, a_re)
 	var ln_r = log(r)
 	var u = b_re * ln_r - b_im * theta
 	var v = b_im * ln_r + b_re * theta
 	var mag = exp(u)
-	var re = mag * cos(v)
-	var im = mag * sin(v)
-	return {"ok": true, "val": _make_approx(re, im)}
+	return {"ok": true, "val": _make_approx(mag * cos(v), mag * sin(v), ovf)}
 
 static func _eval_sqrt(val: Dictionary) -> Dictionary:
 	if not val.approx and val.im_n == 0:
@@ -788,7 +773,10 @@ static func _eval_sqrt(val: Dictionary) -> Dictionary:
 				return {"ok": true, "val": _make_approx(0.0, sqrt(float(pos) / float(val.re_d)))}
 	var a = _to_float_re(val)
 	var b = _to_float_im(val)
-	var r = sqrt(a * a + b * b)
+	if b == 0.0:
+		var root := sqrt(absf(a))
+		return {"ok": true, "val": _make_approx(root, 0.0) if a >= 0.0 else _make_approx(0.0, root)}
+	var r = _magnitude(a, b)
 	var theta = atan2(b, a)
 	var s = sqrt(r)
 	return {"ok": true, "val": _make_approx(s * cos(theta / 2.0), s * sin(theta / 2.0))}
@@ -796,9 +784,14 @@ static func _eval_sqrt(val: Dictionary) -> Dictionary:
 static func _eval_abs(val: Dictionary) -> Dictionary:
 	if not val.approx and val.im_n == 0:
 		return {"ok": true, "val": _make_exact(abs(val.re_n), val.re_d, 0, 1)}
-	var a = _to_float_re(val)
-	var b = _to_float_im(val)
-	return {"ok": true, "val": _make_approx(sqrt(a * a + b * b), 0.0)}
+	return {"ok": true, "val": _make_approx(_magnitude(_to_float_re(val), _to_float_im(val)), 0.0)}
+
+## sqrt(a² + b²) without overflowing on the way.
+static func _magnitude(a: float, b: float) -> float:
+	var big := maxf(absf(a), absf(b))
+	if big == 0.0:
+		return 0.0
+	return big * sqrt(pow(a / big, 2.0) + pow(b / big, 2.0))
 
 static func _eval_sin(val: Dictionary) -> Dictionary:
 	var a = _to_float_re(val)
@@ -824,7 +817,7 @@ static func _eval_tan(val: Dictionary) -> Dictionary:
 	if b == 0.0:
 		var c = cos(a)
 		if abs(c) < 1e-15:
-			return {"ok": false, "error": "undefined"}
+			return _fail("tan has no answer there")
 		return {"ok": true, "val": _make_approx(tan(a), 0.0)}
 	var s_re = sin(a) * ((exp(b) + exp(-b)) / 2.0)
 	var s_im = cos(a) * ((exp(b) - exp(-b)) / 2.0)
@@ -832,15 +825,15 @@ static func _eval_tan(val: Dictionary) -> Dictionary:
 	var c_im = -sin(a) * ((exp(b) - exp(-b)) / 2.0)
 	var denom = c_re * c_re + c_im * c_im
 	if denom == 0.0:
-		return {"ok": false, "error": "undefined"}
+		return _fail("tan has no answer there")
 	return {"ok": true, "val": _make_approx((s_re * c_re + s_im * c_im) / denom, (s_im * c_re - s_re * c_im) / denom)}
 
 static func _eval_log(val: Dictionary) -> Dictionary:
 	var a = _to_float_re(val)
 	var b = _to_float_im(val)
 	if a == 0.0 and b == 0.0:
-		return {"ok": false, "error": "log of 0"}
-	var r = sqrt(a * a + b * b)
+		return _fail("log of 0 has no answer")
+	var r = _magnitude(a, b)
 	var theta = atan2(b, a)
 	var ln10 = log(10.0)
 	return {"ok": true, "val": _make_approx(log(r) / ln10, theta / ln10)}
@@ -849,8 +842,8 @@ static func _eval_ln(val: Dictionary) -> Dictionary:
 	var a = _to_float_re(val)
 	var b = _to_float_im(val)
 	if a == 0.0 and b == 0.0:
-		return {"ok": false, "error": "log of 0"}
-	var r = sqrt(a * a + b * b)
+		return _fail("ln of 0 has no answer")
+	var r = _magnitude(a, b)
 	var theta = atan2(b, a)
 	return {"ok": true, "val": _make_approx(log(r), theta)}
 
@@ -860,13 +853,14 @@ static func _eval_percent(val: Dictionary) -> Dictionary:
 		var i = _rat_div(val.im_n, val.im_d, 100, 1)
 		if r.ok and i.ok:
 			return {"ok": true, "val": _make_exact(r.n, r.d, i.n, i.d)}
-	return {"ok": true, "val": _make_approx(_to_float_re(val) / 100.0, _to_float_im(val) / 100.0)}
+	var ovf: bool = val.get("overflow", false) or not val.approx
+	return {"ok": true, "val": _make_approx(_to_float_re(val) / 100.0, _to_float_im(val) / 100.0, ovf)}
 
 static func _eval_factorial(val: Dictionary) -> Dictionary:
 	if val.approx or val.im_n != 0 or val.re_d != 1 or val.re_n < 0:
-		return {"ok": false, "error": "factorial of non-integer"}
+		return _fail("! only works on whole numbers like 0, 1, 2")
 	if val.re_n > 20:
-		return {"ok": false, "error": "factorial > 20"}
+		return _fail("! only works up to 20")
 	var f = 1
 	for i in range(2, val.re_n + 1):
 		f *= i
@@ -874,22 +868,65 @@ static func _eval_factorial(val: Dictionary) -> Dictionary:
 
 # --- Parsing and Formatting ---
 
+## One real part: whole, fraction or decimal. Exact when it fits in 64 bits.
 static func _parse_component(c: String) -> Dictionary:
 	c = c.strip_edges()
 	if c.contains("/"):
 		var parts = c.split("/")
-		if parts.size() == 2 and parts[0].is_valid_int() and parts[1].is_valid_int():
-			var d = int(parts[1])
-			if d == 0: return {"ok": false}
-			return {"ok": true, "approx": false, "n": int(parts[0]), "d": d}
+		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int():
+			return {"ok": false}
+		if parts[1].lstrip("+-0").is_empty():
+			return {"ok": false}
+		if _fits_int(parts[0]) and _fits_int(parts[1]):
+			return {"ok": true, "approx": false, "n": _to_int(parts[0]), "d": _to_int(parts[1])}
+		return _float_component(_safe_float(parts[0]) / _safe_float(parts[1]))
+	if c.is_valid_int():
+		if _fits_int(c):
+			return {"ok": true, "approx": false, "n": _to_int(c), "d": 1}
+		return _float_component(_safe_float(c))
+	if not c.is_valid_float():
 		return {"ok": false}
-	elif c.contains(".") or c.contains("e") or c.contains("E"):
-		if c.is_valid_float():
-			return {"ok": true, "approx": true, "f": float(c)}
-		return {"ok": false}
-	elif c.is_valid_int():
-		return {"ok": true, "approx": false, "n": int(c), "d": 1}
-	return {"ok": false}
+	# A finite decimal is a fraction: 1.5 is 15/10.
+	var dot := c.find(".")
+	if dot >= 0 and c.findn("e") < 0:
+		var frac := c.substr(dot + 1).rstrip("0")
+		var digits := c.left(dot) + frac
+		if digits in ["", "+", "-"]:
+			digits = "0"
+		if frac.length() <= 18 and _fits_int(digits):
+			return {"ok": true, "approx": false, "n": _to_int(digits), "d": _int_pow(10, frac.length())}
+	return _float_component(_safe_float(c))
+
+static func _float_component(f: float) -> Dictionary:
+	return {"ok": _in_range(f), "approx": true, "f": f}
+
+## Digits without sign and leading zeros. int() logs an engine error past 64 bits.
+static func _fits_int(s: String) -> bool:
+	var digits := s.lstrip("+-").lstrip("0")
+	return digits.length() < 19 or (digits.length() == 19 and digits <= str(INT64_MAX))
+
+static func _to_int(s: String) -> int:
+	var v := s.lstrip("+-").lstrip("0").to_int()
+	return -v if s.begins_with("-") else v
+
+## float() that returns INF for out of range text. Godot warns "Exponent too high"
+## on very long digit strings or exponents, so those never reach it.
+static func _safe_float(s: String) -> float:
+	var e_at := s.findn("e")
+	var mantissa := s if e_at < 0 else s.left(e_at)
+	var exponent := "0" if e_at < 0 else s.substr(e_at + 1)
+	if not exponent.is_valid_int() or exponent.length() > 5:
+		return INF
+	var minus := "-" if mantissa.begins_with("-") else ""
+	mantissa = mantissa.lstrip("+-").lstrip("0")
+	var dot := mantissa.find(".")
+	var whole := mantissa if dot < 0 else mantissa.left(dot)
+	var frac := "" if dot < 0 else mantissa.substr(dot + 1, 40)
+	if whole.length() + absi(exponent.to_int()) > 400:
+		return INF
+	if whole.is_empty():
+		whole = "0"
+	return (minus + whole + "." + frac + "0e" + exponent).to_float()
 
 static func _parse_number(s: String) -> Dictionary:
 	s = s.strip_edges()

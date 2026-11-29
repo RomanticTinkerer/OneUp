@@ -147,6 +147,52 @@ func _init() -> void:
 	_check(Maths.OPERATORS.size() == 20, "OPERATORS size 20 (got %d)" % Maths.OPERATORS.size())
 	_check(Maths.GROUPS.size() == 5, "GROUPS size 5 (got %d)" % Maths.GROUPS.size())
 
+	# huge number text: parses, goes ≈, no engine errors
+	var huge := "99999999999999999999"
+	_check(Maths.is_number(huge) and Maths.display(Maths.eval_row([huge]).get("text", "")) == "≈1e+20", "huge typed number goes ≈")
+	_check(Maths.display("≈123456789012345678901") == "≈1.23457e+20", "huge ≈ text displays")
+	_check(Maths.is_number("1/" + huge) and Maths.is_number("-9223372036854775808"), "huge fraction and int64 min parse")
+	_check(not Maths.is_number("9".repeat(2000)) and not Maths.is_number("1e999"), "past float range is not a number")
+
+	# decimals are exact
+	_eq(["1.5"], "3/2")
+	_eq(["1.5", "+", "1"], "5/2")
+	_eq(["0.1", "+", "0.2"], "3/10")
+	_eq(["-.25", "×", "4"], "-1")
+	_eq(["2.50000000000000000000000"], "5/2")
+
+	# fuzz and review regressions
+	_eq(["2", "^", "−", "2"], "1/4")
+	_eq(["2", "^", "√", "4"], "4")
+	_eq(["√", "(", "4", ")", "^", "2"], "4")
+	_eq(["−", "(", "2", ")", "^", "2"], "-4")
+	_eq(["(", "−", "2", ")", "^", "100"], "≈1.2676506002282294e+30")
+	_eq(["−1", "^", "1000000000000001"], "-1")
+	_eq(["10", "^", "200", "÷", "(", "10", "^", "200", ")"], "≈1.0")
+	_eq(["9223372036854775807", "÷", "9223372036854775807"], "1")
+
+	# splits that used to hang or wrap around
+	_split_err("9223372036854775783", "×", "too big")
+	_split_err("999999999989", "×", "prime")
+	_split_err("9223372036854775783", "^", "can't be split")
+	_split_err("9223372036854775807", "−", "too big")
+	_split_err("9223372036854775807", "÷", "too big")
+	var sp = Maths.split("4611686018427387904", "^")
+	_check(sp.get("tokens") == ["2", "^", "62"], "big perfect power splits (got %s)" % str(sp))
+
+	# errors a 9 year old can read
+	_err(["1", "+"], "+ needs a number on both sides")
+	_err(["√"], "√ needs a number after it")
+	_err(["3", "+", "!", "2"], "! needs a number before it")
+	_err(["(", ")"], "( ) needs a number inside")
+	_err(["(", "1"], "a ( is missing its )")
+	_err(["1", ")"], "a ) is missing its (")
+	_err(["1/0"], "can't divide by 0")
+	_err(["1e999"], "that number is too big")
+	_err(["10", "^", "999"], "that number is too big")
+	_err(["1", "÷", "(", "10", "^", "999", ")"], "that number is too big")
+	_err(["cat"], "I don't know what cat means")
+
 	if _fails == 0:
 		print("all good")
 		quit(0)
@@ -160,3 +206,15 @@ func _check(ok: bool, msg: String) -> void:
 	else:
 		_fails += 1
 		print("  FAIL ", msg)
+
+func _eq(row: Array, want: String) -> void:
+	var r = Maths.eval_row(row)
+	_check(r.get("text", "") == want, "%s = %s (got %s)" % [" ".join(row), want, str(r)])
+
+func _err(row: Array, want: String) -> void:
+	var r = Maths.eval_row(row)
+	_check(r.get("error", "") == want, "%s says %s (got %s)" % [" ".join(row), want, str(r)])
+
+func _split_err(text: String, op: String, want: String) -> void:
+	var r = Maths.split(text, op)
+	_check(str(r.get("error", "")).contains(want), "split %s %s says %s (got %s)" % [text, op, want, str(r)])
