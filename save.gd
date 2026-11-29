@@ -1,12 +1,12 @@
 extends Node
 ## One JSON file per save in user://saves/. Autoloaded as Save.
 ##
-## A save is {version, name, updated, age, ops, camera, glyphs}.
+## A save is {version, name, updated, preset, ops, camera, glyphs}.
 ## Writes go tmp -> bak -> json, so a crash never leaves the user with no good file.
 
 const Maths := preload("res://math.gd")
 const DIR := "user://saves"
-const VERSION := 1
+const VERSION := 2
 
 var current_id := ""
 var current: Dictionary = {}
@@ -14,7 +14,7 @@ var current: Dictionary = {}
 func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)
 
-## Newest first: [{id, name, age, updated}]
+## Newest first: [{id, name, preset, ops, updated}]
 func list() -> Array:
 	var out: Array = []
 	for file in _files():
@@ -25,7 +25,8 @@ func list() -> Array:
 		out.append({
 			"id": id,
 			"name": str(data.get("name", id)),
-			"age": int(data.get("age", 3)),
+			"preset": str(data.get("preset", "")),
+			"ops": data["ops"] if data.get("ops") is Array else [],
 			"updated": int(data.get("updated", 0)),
 		})
 	out.sort_custom(func(a, b): return a["updated"] > b["updated"])
@@ -38,6 +39,7 @@ func load_save(id: String) -> Dictionary:
 	var data := _read(_path(id))
 	if data.is_empty():
 		data = _read(_path(id) + ".bak")
+	_migrate(data)
 	return data
 
 func write(id: String, data: Dictionary) -> void:
@@ -63,13 +65,13 @@ func write(id: String, data: Dictionary) -> void:
 		DirAccess.rename_absolute(path, path + ".bak")
 	DirAccess.rename_absolute(tmp, path)
 
-func new_save(name: String, age: int) -> String:
+func new_save(name: String, preset: String) -> String:
 	var id := _unique(name)
 	write(id, {
 		"version": VERSION,
 		"name": name,
-		"age": age,
-		"ops": Maths.group_for_age(age)["ops"].duplicate(),
+		"preset": preset,
+		"ops": Maths.preset(preset)["ops"].duplicate(),
 		"camera": {"x": 0.0, "y": 0.0, "zoom": 1.0},
 		"glyphs": [{"text": "1", "x": 0.0, "y": 0.0}],
 	})
@@ -92,6 +94,21 @@ func delete(id: String) -> void:
 	if current_id == id:
 		current_id = ""
 		current = {}
+
+## Version 1 saves stored an age. It becomes the preset with the same operators.
+## Ops already in the file are never touched.
+func _migrate(data: Dictionary) -> void:
+	if not data.has("age"):
+		return
+	var age = data["age"]
+	data.erase("age")
+	if data.has("preset") or not (age is float or age is int):
+		return
+	var n := int(age)
+	var id := "counting" if n <= 5 else "times" if n <= 8 else "fractions" if n <= 11 else "powers" if n <= 14 else "everything"
+	data["preset"] = id
+	if not (data.get("ops") is Array):
+		data["ops"] = Maths.preset(id)["ops"].duplicate()
 
 func _path(id: String) -> String:
 	return "%s/%s.json" % [DIR, id]

@@ -2,7 +2,7 @@ class_name Maths
 extends RefCounted
 
 ## Math engine for One Up. Pure static logic: exact rationals and complex numbers,
-## float fallback with "≈", shunting-yard row evaluator, split, merge, and age groups.
+## float fallback with "≈", shunting-yard row evaluator, split, merge, and operator presets.
 
 const INT64_MAX: int = 9223372036854775807
 const INT64_MIN: int = -9223372036854775807 - 1
@@ -12,82 +12,81 @@ const FUNCTIONS: Array = ["√", "abs", "sin", "cos", "tan", "log", "ln"]
 const TOO_BIG := "that number is too big"
 
 const OPERATORS: Array = [
-	{"id": "+", "label": "+", "group": "tiny"},
-	{"id": "−", "label": "−", "group": "tiny"},
-	{"id": "=", "label": "=", "group": "tiny"},
-	{"id": "×", "label": "×", "group": "small"},
-	{"id": "÷", "label": "÷", "group": "middle"},
-	{"id": "(", "label": "(", "group": "middle"},
-	{"id": ")", "label": ")", "group": "middle"},
-	{"id": "^", "label": "^", "group": "big"},
-	{"id": "√", "label": "√", "group": "big"},
-	{"id": "%", "label": "%", "group": "big"},
-	{"id": "π", "label": "π", "group": "big"},
-	{"id": "i", "label": "i", "group": "huge"},
-	{"id": "e", "label": "e", "group": "huge"},
-	{"id": "!", "label": "!", "group": "huge"},
-	{"id": "abs", "label": "|x|", "group": "huge"},
-	{"id": "sin", "label": "sin", "group": "huge"},
-	{"id": "cos", "label": "cos", "group": "huge"},
-	{"id": "tan", "label": "tan", "group": "huge"},
-	{"id": "log", "label": "log", "group": "huge"},
-	{"id": "ln", "label": "ln", "group": "huge"}
+	{"id": "+", "label": "+", "preset": "counting"},
+	{"id": "−", "label": "−", "preset": "counting"},
+	{"id": "=", "label": "=", "preset": "counting"},
+	{"id": "×", "label": "×", "preset": "times"},
+	{"id": "÷", "label": "÷", "preset": "fractions"},
+	{"id": "(", "label": "(", "preset": "fractions"},
+	{"id": ")", "label": ")", "preset": "fractions"},
+	{"id": "^", "label": "^", "preset": "powers"},
+	{"id": "√", "label": "√", "preset": "powers"},
+	{"id": "%", "label": "%", "preset": "powers"},
+	{"id": "π", "label": "π", "preset": "powers"},
+	{"id": "i", "label": "i", "preset": "everything"},
+	{"id": "e", "label": "e", "preset": "everything"},
+	{"id": "!", "label": "!", "preset": "everything"},
+	{"id": "abs", "label": "|x|", "preset": "everything"},
+	{"id": "sin", "label": "sin", "preset": "everything"},
+	{"id": "cos", "label": "cos", "preset": "everything"},
+	{"id": "tan", "label": "tan", "preset": "everything"},
+	{"id": "log", "label": "log", "preset": "everything"},
+	{"id": "ln", "label": "ln", "preset": "everything"}
 ]
 
-const GROUPS: Array = [
+## Each preset adds to the one before it. max_number 0 means no limit.
+const PRESETS: Array = [
 	{
-		"id": "tiny",
-		"name": "Tiny",
-		"min_age": 3,
-		"max_age": 5,
+		"id": "counting",
+		"name": "Counting",
 		"ops": ["+", "−", "="],
 		"max_number": 20
 	},
 	{
-		"id": "small",
-		"name": "Small",
-		"min_age": 6,
-		"max_age": 8,
+		"id": "times",
+		"name": "Times",
 		"ops": ["+", "−", "=", "×"],
 		"max_number": 1000
 	},
 	{
-		"id": "middle",
-		"name": "Middle",
-		"min_age": 9,
-		"max_age": 11,
+		"id": "fractions",
+		"name": "Fractions",
 		"ops": ["+", "−", "=", "×", "÷", "(", ")"],
 		"max_number": 0
 	},
 	{
-		"id": "big",
-		"name": "Big",
-		"min_age": 12,
-		"max_age": 14,
+		"id": "powers",
+		"name": "Powers",
 		"ops": ["+", "−", "=", "×", "÷", "(", ")", "^", "√", "%", "π"],
 		"max_number": 0
 	},
 	{
-		"id": "huge",
-		"name": "Huge",
-		"min_age": 15,
-		"max_age": 16,
+		"id": "everything",
+		"name": "Everything",
 		"ops": ["+", "−", "=", "×", "÷", "(", ")", "^", "√", "%", "π", "i", "e", "!", "abs", "sin", "cos", "tan", "log", "ln"],
 		"max_number": 0
 	}
 ]
 
-static func group_for_age(age: int) -> Dictionary:
-	if age <= 5:
-		return GROUPS[0]
-	elif age <= 8:
-		return GROUPS[1]
-	elif age <= 11:
-		return GROUPS[2]
-	elif age <= 14:
-		return GROUPS[3]
-	else:
-		return GROUPS[4]
+## {} if there's no preset with this id.
+static func preset(id: String) -> Dictionary:
+	for p in PRESETS:
+		if p["id"] == id:
+			return p
+	return {}
+
+## The preset's name while the ops are still exactly its set, else "Custom".
+static func preset_label(id: String, ops: Array) -> String:
+	var p := preset(id)
+	if not p.is_empty() and _op_set(ops) == _op_set(p["ops"]):
+		return p["name"]
+	return "Custom"
+
+## Sorted, without "=" because that one is always on.
+static func _op_set(ops: Array) -> Array:
+	var out := ops.filter(func(o): return str(o) != "=")
+	out.sort()
+	return out
 
 static func is_number(token: String) -> bool:
 	var s = token.strip_edges()
@@ -182,7 +181,7 @@ static func split(text: String, op: String) -> Dictionary:
 		var p = 2 if n % 2 == 0 else -1
 		var d = 3
 		# ponytail: trial division stops at 1e6 so a huge number can't freeze the game.
-		# That settles everything up to 1e12. Use Pollard rho if kids need more.
+		# That settles everything up to 1e12. Use Pollard rho if anyone needs more.
 		while p == -1 and d <= 1000000 and d <= n / d:
 			if n % d == 0:
 				p = d

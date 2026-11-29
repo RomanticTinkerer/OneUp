@@ -110,7 +110,7 @@ func ui_theme() -> Theme:
 		t.set_icon(icon, "CheckButton", _switch(on, 1.0))
 		t.set_icon(icon + "_disabled", "CheckButton", _switch(on, 0.5))
 
-	# Dialogs (name, delete, change age).
+	# Dialogs (name, delete, change preset).
 	var window := StyleBoxFlat.new()
 	window.bg_color = Color("16161d")
 	window.border_color = Color("3a3a4a")

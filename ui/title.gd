@@ -1,7 +1,7 @@
 extends Control
 ## Title screen: pick a canvas, make one, rename, delete, settings.
 
-const AGE_SCENE := "res://ui/age.tscn"
+const PRESET_SCENE := "res://ui/preset.tscn"
 const SETTINGS_SCENE := "res://ui/settings.tscn"
 const MAIN_SCENE := "res://main.tscn"
 const Maths := preload("res://math.gd")
@@ -26,7 +26,7 @@ var _status: Label
 var _group := ButtonGroup.new()
 var _buttons := {}
 var _selected := ""
-var _pending_age := 0
+var _pending_preset := ""
 
 func _ready() -> void:
 	# The canvas hides the system pointer for its own cursor. Menus need it back.
@@ -249,9 +249,9 @@ func _refresh() -> void:
 		var details := HBoxContainer.new()
 		details.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		lines.add_child(details)
-		var age_cell := _cell(_group_name(s["age"]), 19, false)
-		age_cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		details.add_child(age_cell)
+		var preset_cell := _cell(Maths.preset_label(s["preset"], s["ops"]), 19, false)
+		preset_cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		details.add_child(preset_cell)
 		details.add_child(_cell(_date(s["updated"]), 19, false))
 		_buttons[str(s["id"])] = b
 	_selected = keep if _buttons.has(keep) else ""
@@ -282,17 +282,17 @@ func _on_load() -> void:
 	_enter()
 
 func _on_new() -> void:
-	var picker: Node = load(AGE_SCENE).instantiate()
-	picker.picked.connect(_on_age_picked.bind(picker))
+	var picker: Node = load(PRESET_SCENE).instantiate()
+	picker.picked.connect(_on_preset_picked.bind(picker))
 	add_child(picker)
 
-func _on_age_picked(age: int, picker: Node) -> void:
+func _on_preset_picked(preset: String, picker: Node) -> void:
 	picker.queue_free()
-	_pending_age = age
+	_pending_preset = preset
 	_ask_name("Canvas %d" % (Save.list().size() + 1), _create)
 
 func _create(new_name: String) -> void:
-	var id := Save.new_save(new_name, _pending_age)
+	var id := Save.new_save(new_name, _pending_preset)
 	Save.current_id = id
 	Save.current = Save.load_save(id)
 	_enter()
@@ -355,9 +355,6 @@ func _ask_name(value: String, on_ok: Callable) -> void:
 
 func _name_of(id: String) -> String:
 	return str(Save.load_save(id).get("name", id))
-
-func _group_name(age: int) -> String:
-	return str(Maths.group_for_age(age).get("name", ""))
 
 func _date(unix: int) -> String:
 	if unix <= 0:

@@ -2,17 +2,17 @@ extends CanvasLayer
 ## Settings overlay. It's a CanvasLayer above the HUD, so it covers the pause menu
 ## and ignores the canvas camera.
 ## Always the global settings. Opened with a save dictionary it also shows that
-## canvas's age and one toggle per operator (the "advanced" part).
+## canvas's preset and one toggle per operator (the "advanced" part).
 
 signal closed
 signal ops_changed
 
-const AGE_SCENE := "res://ui/age.tscn"
+const PRESET_SCENE := "res://ui/preset.tscn"
 const Maths := preload("res://math.gd")
 
 var _data = null
 var _root: Control
-var _age_label: Label
+var _preset_label: Label
 var _ops_box: VBoxContainer
 var _fullscreen: CheckButton
 
@@ -113,18 +113,18 @@ func _build() -> void:
 		if not (_data.get("ops") is Array):
 			_data["ops"] = []
 		_section(col, "This canvas")
-		var age_row := HBoxContainer.new()
-		age_row.add_theme_constant_override("separation", 16)
-		_age_label = Label.new()
-		_age_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		age_row.add_child(_age_label)
+		var preset_row := HBoxContainer.new()
+		preset_row.add_theme_constant_override("separation", 16)
+		_preset_label = Label.new()
+		_preset_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		preset_row.add_child(_preset_label)
 		var change := Button.new()
 		change.text = "Change"
 		change.custom_minimum_size = Vector2(180, 64)
-		change.pressed.connect(_change_age)
-		age_row.add_child(change)
-		col.add_child(age_row)
-		_update_age_label()
+		change.pressed.connect(_change_preset)
+		preset_row.add_child(change)
+		col.add_child(preset_row)
+		_update_preset_label()
 
 		_section(col, "Advanced")
 		_ops_box = VBoxContainer.new()
@@ -163,36 +163,17 @@ func _check(col: VBoxContainer, text: String, key: String) -> CheckButton:
 	col.add_child(c)
 	return c
 
-func _update_age_label() -> void:
-	var age := int(_data.get("age", 3))
-	_age_label.text = "Age %d  ·  %s" % [age, str(Maths.group_for_age(age).get("name", ""))]
+func _update_preset_label() -> void:
+	_preset_label.text = "Preset: %s" % Maths.preset_label(str(_data.get("preset", "")), _data["ops"])
 
 func _build_ops() -> void:
 	for c in _ops_box.get_children():
 		_ops_box.remove_child(c)
 		c.queue_free()
-	# An operator's "group" may be a group id or a group name; accept both, and
-	# still show operators whose group is unknown instead of losing them.
-	var groups: Array = Maths.GROUPS.duplicate()
-	var known := {}
-	for g in groups:
-		known[str(g.get("id", ""))] = true
-		known[str(g.get("name", ""))] = true
-	for op in Maths.OPERATORS:
-		var key := str(op.get("group", ""))
-		if not known.has(key):
-			known[key] = true
-			groups.append({"id": key, "name": key})
-	for g in groups:
-		var ids := [str(g.get("id", "")), str(g.get("name", ""))]
-		var in_group: Array = []
-		for op in Maths.OPERATORS:
-			if str(op.get("group", "")) in ids:
-				in_group.append(op)
-		if in_group.is_empty():
-			continue
+	# One block per preset: the operators it adds.
+	for p in Maths.PRESETS:
 		var head := Label.new()
-		head.text = str(g.get("name", ""))
+		head.text = p["name"]
 		head.add_theme_font_size_override("font_size", 22)
 		head.add_theme_color_override("font_color", Color(0.62, 0.64, 0.72))
 		_ops_box.add_child(head)
@@ -200,8 +181,9 @@ func _build_ops() -> void:
 		grid.columns = 4
 		grid.add_theme_constant_override("h_separation", 90)
 		_ops_box.add_child(grid)
-		for op in in_group:
-			grid.add_child(_op_toggle(op))
+		for op in Maths.OPERATORS:
+			if op["preset"] == p["id"]:
+				grid.add_child(_op_toggle(op))
 
 func _op_toggle(op: Dictionary) -> CheckButton:
 	var id := str(op.get("id", ""))
@@ -221,26 +203,27 @@ func _op_toggle(op: Dictionary) -> CheckButton:
 				ops.append(id)
 		else:
 			ops.erase(id)
+		_update_preset_label()
 		ops_changed.emit()
 	)
 	return c
 
-func _change_age() -> void:
-	var picker: Node = load(AGE_SCENE).instantiate()
-	picker.picked.connect(_on_age_picked.bind(picker))
+func _change_preset() -> void:
+	var picker: Node = load(PRESET_SCENE).instantiate()
+	picker.picked.connect(_on_preset_picked.bind(picker))
 	_root.add_child(picker)
 
-func _on_age_picked(age: int, picker: Node) -> void:
+func _on_preset_picked(id: String, picker: Node) -> void:
 	picker.queue_free()
-	var group: Dictionary = Maths.group_for_age(age)
+	var preset: Dictionary = Maths.preset(id)
 	var dlg := ConfirmationDialog.new()
-	dlg.title = "Change age"
-	dlg.dialog_text = "Change this canvas to age %d (%s)?\nIts operators go back to that age's defaults." % [age, str(group.get("name", ""))]
+	dlg.title = "Change preset"
+	dlg.dialog_text = "Change this canvas to %s?\nIts operators go back to that preset's defaults." % preset["name"]
 	dlg.ok_button_text = "Change"
 	dlg.confirmed.connect(func() -> void:
-		_data["age"] = age
-		_data["ops"] = group["ops"].duplicate()
-		_update_age_label()
+		_data["preset"] = id
+		_data["ops"] = preset["ops"].duplicate()
+		_update_preset_label()
 		_build_ops()
 		ops_changed.emit()
 	)

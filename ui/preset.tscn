@@ -1,12 +1,12 @@
 [gd_scene load_steps=2 format=3]
 
-[ext_resource type="Script" path="res://ui/age.gd" id="1_age"]
+[ext_resource type="Script" path="res://ui/preset.gd" id="1_preset"]
 
-[node name="Age" type="Control"]
+[node name="Preset" type="Control"]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-script = ExtResource("1_age")
+script = ExtResource("1_preset")

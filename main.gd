@@ -270,15 +270,15 @@ func _submit_typing(at: Vector2) -> void:
 	spawn_glyph(val, at)
 	_record(before)
 
-## True if the number is past the age group's biggest one (0 means no limit).
+## True if the number is past the preset's biggest one (0 means no limit).
 func _over_limit(number: String) -> bool:
-	var limit: int = Maths.group_for_age(_save_age()).max_number
+	var limit := _max_number()
 	var parts := number.trim_prefix("≈").split("/")
 	var magnitude: float = absf(parts[0].to_float() / (parts[1].to_float() if parts.size() > 1 else 1.0))
 	return limit > 0 and magnitude > limit
 
 func _limit_hint() -> String:
-	return "numbers go up to %d here" % Maths.group_for_age(_save_age()).max_number
+	return "numbers go up to %d here" % _max_number()
 
 ## What clicking this number makes while the entry is open: {ok, text} or {ok, error}.
 func _apply_result(number: String) -> Dictionary:
@@ -696,7 +696,7 @@ func _refresh_operator_wheel() -> void:
 		if save_node.current.has("ops") and save_node.current["ops"] is Array:
 			ops = save_node.current["ops"].duplicate()
 	if ops.is_empty():
-		ops = Maths.group_for_age(16).ops
+		ops = Maths.preset("everything").ops
 
 	available_ops.clear()
 	for op in ops:
@@ -713,7 +713,7 @@ func _init_default_canvas() -> void:
 	camera.position = Vector2.ZERO
 	camera.zoom = Vector2.ONE
 	available_ops.clear()
-	for o in Maths.group_for_age(16).ops:
+	for o in Maths.preset("everything").ops:
 		available_ops.append(str(o))
 	if not available_ops.has("="):
 		available_ops.append("=")
@@ -752,15 +752,18 @@ func _glyph_list() -> Array[Dictionary]:
 			})
 	return out
 
-func _save_age() -> int:
+## "everything" when run directly. A save without a known preset has no limit.
+func _preset_id() -> String:
 	var save_node: Node = get_node_or_null("/root/Save")
-	if save_node != null and "current" in save_node and save_node.current is Dictionary:
-		return int(save_node.current.get("age", 16))
-	return 16
+	if save_node != null and "current" in save_node and save_node.current is Dictionary and not save_node.current.is_empty():
+		return str(save_node.current.get("preset", ""))
+	return "everything"
+
+func _max_number() -> int:
+	return int(Maths.preset(_preset_id()).get("max_number", 0))
 
 func canvas_data() -> Dictionary:
 	var cur_name: String = "Canvas"
-	var cur_age: int = _save_age()
 	var ops: Array = available_ops.duplicate()
 	var save_node: Node = get_node_or_null("/root/Save")
 	if save_node != null and "current" in save_node and save_node.current is Dictionary:
@@ -769,10 +772,9 @@ func canvas_data() -> Dictionary:
 			ops = save_node.current["ops"].duplicate()
 
 	return {
-		"version": 1,
 		"name": cur_name,
 		"updated": int(Time.get_unix_time_from_system()),
-		"age": cur_age,
+		"preset": _preset_id(),
 		"ops": ops,
 		"camera": {
 			"x": camera.position.x,

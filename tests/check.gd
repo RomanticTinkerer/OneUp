@@ -136,16 +136,24 @@ func _init() -> void:
 	var m_sqrt = Maths.eval_row(s_sqrt.tokens)
 	_check(m_sqrt.get("ok") and m_sqrt.get("text") == "3", "split-then-merge √ round trips (got %s)" % str(m_sqrt))
 
-	# group_for_age(4).id == "tiny"
-	var g4 = Maths.group_for_age(4)
-	_check(g4.get("id") == "tiny", "group_for_age(4).id == tiny (got %s)" % str(g4))
+	# presets
+	_check(Maths.preset("counting").get("max_number") == 20 and Maths.preset("nope") == {}, "preset() finds by id, {} if unknown")
+	var times: Array = Maths.preset("times").ops
+	_check(Maths.preset_label("times", ["×", "−", "+"]) == "Times", "same ops in any order, = optional, keep the name")
+	_check(Maths.preset_label("times", times + ["÷"]) == "Custom", "an extra op shows Custom")
+	_check(Maths.preset_label("counting", times) == "Custom", "another preset's ops show Custom")
+	_check(Maths.preset_label("", times) == "Custom", "no preset shows Custom")
+	for i in range(1, Maths.PRESETS.size()):
+		var before: Array = Maths.PRESETS[i - 1].ops
+		_check(before.all(func(o): return Maths.PRESETS[i].ops.has(o)), "%s keeps the earlier ops" % Maths.PRESETS[i].name)
+	_check(Maths.OPERATORS.all(func(o): return Maths.preset(o.preset).ops.has(o.id)), "every operator names its preset")
 
 	# Constants & helpers
 	_check(Maths.is_number("12") and Maths.is_number("-3") and Maths.is_number("1/2"), "is_number basic rationals")
 	_check(Maths.is_number("π") and Maths.is_number("e") and Maths.is_number("i"), "is_number constants")
 	_check(not Maths.is_number("+") and not Maths.is_number("sin"), "is_number operators false")
 	_check(Maths.OPERATORS.size() == 20, "OPERATORS size 20 (got %d)" % Maths.OPERATORS.size())
-	_check(Maths.GROUPS.size() == 5, "GROUPS size 5 (got %d)" % Maths.GROUPS.size())
+	_check(Maths.PRESETS.size() == 5, "PRESETS size 5 (got %d)" % Maths.PRESETS.size())
 
 	# huge number text: parses, goes ≈, no engine errors
 	var huge := "99999999999999999999"

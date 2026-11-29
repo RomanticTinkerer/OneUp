@@ -2,7 +2,7 @@
 
 A math toy made in Godot. You start in a dark void with a single `1` floating in the middle and a grid of dots slowly waving behind it. If you ever remove the last number, a new `1` pops up in the middle of your view. From there you drag numbers around, smash them together, pull them apart and line them up until they turn into answers.
 
-There's no story and no score. You poke at math and watch what it does. It's meant for ages 3 to 16 and up: a new canvas asks your age and switches on the math that fits. A 4 year old gets `+`, `−` and numbers up to 20, and a 15 year old also gets `i`, `e`, `sin` and `log`. You can turn any operator on or off later in the settings.
+There's no story and no score. You poke at math and watch what it does. A new canvas asks you to pick a preset, which decides what math is switched on. Counting gives you `+`, `−`, `=` and numbers up to 20, then Times, Fractions, Powers and Everything each add more, all the way to `i`, `e`, `sin` and `log`. You can change the preset or turn any operator on or off later in the settings.
 
 The dark void and glowing numbers are a nod to Alan Becker's "Animation vs. Math".
 
@@ -14,7 +14,7 @@ The dark void and glowing numbers are a nod to Alan Becker's "Animation vs. Math
 - Fractions stay exact, so `1/3 + 1/6` gives `1/2`, and a typed `1.5` counts as `3/2`. Anything that can't stay exact, like `√2`, shows with `≈`.
 - `e ^ (i × π) + 1` comes out as a clean `0`.
 
-Your cursor is the operator you picked, so scrolling turns it from `+` into `×` and back. Numbers from 1 to 10 pulse their own value (a `3` beats three times, then rests), so little kids can count along.
+Your cursor is the operator you picked, so scrolling turns it from `+` into `×` and back. Numbers from 1 to 10 pulse their own value (a `3` beats three times, then rests), so you can count along.
 
 ## Run it
 

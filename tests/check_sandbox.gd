@@ -293,17 +293,17 @@ func _run() -> void:
 	await _key(KEY_5, "5".unicode_at(0))
 	_check(_main.entry_open and _main.typing_buffer == "5", "a digit opens the same entry", _main.typing_buffer)
 	await _key(KEY_ESCAPE)
-	save.set("current", {"age": 4})
+	save.set("current", {"preset": "counting"})
 	await _type("21", Vector2(-200, 0))
 	_check(_texts() == ["12"] and _main.entry_open and _main.typing_buffer == "21",
-		"too big for age 4: nothing spawns, entry stays", _dump())
+		"too big for Counting: nothing spawns, entry stays", _dump())
 	await _key(KEY_BACKSPACE)
 	await _key(KEY_BACKSPACE)
 	await _key(KEY_2, "2".unicode_at(0))
 	await _key(KEY_0, "0".unicode_at(0))
 	await _key(KEY_ENTER)
 	await _frames(2)
-	_check(_texts() == ["12", "20"], "20 is fine for age 4", _dump())
+	_check(_texts() == ["12", "20"], "20 is fine in Counting", _dump())
 	save.set("current", {})
 
 	print("16. control cues")
@@ -453,12 +453,12 @@ func _run() -> void:
 				and case[2] in hint.text and preview.text == "" and _main._undo.size() == steps,
 			"%s '%s': hint, 3 unchanged, entry open" % [case[0], case[1]], "'%s' %s" % [hint.text, _dump()])
 		await _key(KEY_ESCAPE)
-	save.set("current", {"age": 4})
+	save.set("current", {"preset": "counting"})
 	await _scroll_to("+")
 	await _open_entry("18")
 	await _press(Vector2.ZERO)
 	await _release(Vector2.ZERO)
-	_check(_texts() == ["3"] and _main.entry_open and "up to 20" in hint.text, "result past the age limit is refused",
+	_check(_texts() == ["3"] and _main.entry_open and "up to 20" in hint.text, "result past the preset limit is refused",
 		"'%s' %s" % [hint.text, _dump()])
 	await _key(KEY_ESCAPE)
 	save.set("current", {})
