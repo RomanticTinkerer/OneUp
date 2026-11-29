@@ -132,6 +132,52 @@ func _run() -> void:
 		moved = maxf(moved, five.global_position.length())
 	_check(moved > 5.0, "fast swing still bumps the glyph", "moved %.2f px" % moved)
 
+	print("11. Esc mid-drag")
+	_cursor.set_physics_process(false)
+	await _reset()
+	await _type("2", Vector2.ZERO)
+	await _type("3", Vector2(300, 0))
+	await _press(Vector2(300, 0))
+	await _move(Vector2(10, 0))  # right on top of the 2
+	await _key(KEY_ESCAPE)
+	var held: Node2D = _glyphs().filter(func(g): return g.text == "3")[0]
+	_check(_main.dragged_glyph == null and _cursor.grabbed_glyph == null and not held.is_grabbed,
+		"pausing lets go of the glyph", _dump())
+	_check(_cursor.paused, "cursor is paused with the menu", str(_cursor.paused))
+	await _release(Vector2(10, 0))
+	await _key(KEY_ESCAPE)
+	await _move(Vector2(200, 200))
+	_check(_texts() == ["2", "3"] and _at(Vector2(10, 0)) == "3" and not _cursor.paused,
+		"after resume it stayed put, no merge", _dump())
+	# Still holding the button after resume: letting go must not drop an operator.
+	await _press(Vector2.ZERO)
+	await _key(KEY_ESCAPE)
+	await _key(KEY_ESCAPE)
+	await _release(Vector2.ZERO)
+	_check(_texts() == ["2", "3"], "late release adds nothing", _dump())
+
+	print("12. wide glyphs don't overlap")
+	await _reset()
+	await _build_row(["12", "×", "12", "="])
+	await _check_spaced(["12", "×", "12", "=", "144"], 3, "144 after = keeps its distance")
+	# Dragging a glyph back to the end of the row snaps it clear of its neighbour.
+	var answer := _pos_of("144")
+	await _drag(answer, Vector2(answer.x, 200))
+	await _drag(Vector2(answer.x, 200), answer + Vector2(-20, 10))
+	await _check_spaced(["12", "×", "12", "=", "144"], 3, "snapped 144 keeps its distance")
+	# Wide enough that fixed 80 px cells would overlap.
+	await _reset()
+	await _build_row(["100", "×", "100", "="])
+	await _check_spaced(["100", "×", "100", "=", "10000"], 3, "10000 after = keeps its distance")
+	await _reset()
+	await _type("10000", Vector2.ZERO)
+	await _scroll_to("×")
+	await _press(Vector2.ZERO, MOUSE_BUTTON_LEFT, true)
+	await _check_spaced(["5000", "×", "2"], 0, "split row of wide pieces keeps its distance")
+	await _release(_pos_of("2"))
+	await _drag(_pos_of("2"), _pos_of("5000"))
+	_check(_texts() == ["10000"], "and merges back through the row operator", _dump())
+
 	print("all good" if _fails == 0 else "check_sandbox: %d failed" % _fails)
 	quit(1 if _fails > 0 else 0)
 
@@ -198,6 +244,20 @@ func _park_cursor(pos: Vector2) -> void:
 	_cursor.set_physics_process(true)
 	for i in 10:
 		await physics_frame
+
+## The row reads `want`, and from pair `first` on, neighbours are at least 8 px apart.
+func _check_spaced(want: Array, first: int, msg: String) -> void:
+	await _frames(2)
+	var list := _glyphs()
+	list.sort_custom(func(a, b): return a.global_position.x < b.global_position.x)
+	var gaps: Array = []
+	for i in range(first, list.size() - 1):
+		var a: Label = list[i].label
+		var b: Label = list[i + 1].label
+		var left_edge: float = list[i].global_position.x + a.get_minimum_size().x * a.scale.x / 2.0
+		var right_edge: float = list[i + 1].global_position.x - b.get_minimum_size().x * b.scale.x / 2.0
+		gaps.append(snappedf(right_edge - left_edge, 0.1))
+	_check(_row() == want and gaps.all(func(g): return g >= 8.0), msg, "%s gaps %s" % [_dump(), gaps])
 
 # --- input (all positions are world coords) ---
 

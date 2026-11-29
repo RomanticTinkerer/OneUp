@@ -11,6 +11,7 @@ var radius: float = 6.0
 
 var reduce_motion: bool = false
 var grabbed_glyph: Node2D = null
+var paused: bool = false  # a menu is open over the canvas
 var _settings_node: Node = null
 
 func _ready() -> void:
@@ -22,6 +23,7 @@ func _ready() -> void:
 	global_position = get_global_mouse_position()
 
 func _exit_tree() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if is_instance_valid(_settings_node) and _settings_node.has_signal("changed"):
 		if _settings_node.changed.is_connected(_on_settings_changed):
 			_settings_node.changed.disconnect(_on_settings_changed)
@@ -50,7 +52,7 @@ func _physics_process(delta: float) -> void:
 	global_position += velocity * delta
 
 	# Check bumping into glyphs
-	if grabbed_glyph == null:
+	if grabbed_glyph == null and visible and not paused:
 		_check_bumps(prev_pos)
 
 func _check_bumps(prev_pos: Vector2) -> void:

@@ -13,6 +13,10 @@ var velocity: Vector2 = Vector2.ZERO
 var is_hovered: bool = false
 var is_grabbed: bool = false
 var radius: float = 36.0
+## Width of the text as drawn at rest (no pulse or hover), in world units.
+var width: float:
+	get:
+		return label.get_minimum_size().x * label.scale.x
 
 var _phase_offset: float = 0.0
 var _time_accum: float = 0.0
@@ -141,7 +145,8 @@ func _update_motion(delta: float) -> void:
 func _update_display() -> void:
 	if label == null:
 		return
-	label.text = Maths.display(text)
+	var decimals: bool = is_instance_valid(_settings_node) and bool(_settings_node.get_value("show_decimals", false))
+	label.text = Maths.display(text, decimals)
 	_update_glyph_size()
 
 func _update_glyph_size() -> void:
@@ -160,7 +165,9 @@ func _update_settings() -> void:
 	_update_glyph_size()
 
 func _on_settings_changed(key: String) -> void:
-	if key == "glyph_size":
+	if key == "show_decimals":
+		_update_display()
+	elif key == "glyph_size":
 		_update_glyph_size()
 	elif key == "reduce_motion":
 		if is_instance_valid(_settings_node):

@@ -5,7 +5,10 @@ const Maths := preload("res://math.gd")
 const GLYPH_SCENE := preload("res://glyph.tscn")
 const SETTINGS_SCENE := "res://ui/settings.tscn"
 const TITLE_SCENE := "res://ui/title.tscn"
-const CELL_W := 80.0
+## Space between two glyphs in a row, edge to edge. Single digits sit about 80 apart.
+const GAP := 44.0
+## Glyphs on one line with at most this much space between them are one row.
+const ROW_GAP := 100.0
 
 @onready var background_material: ShaderMaterial = $BackgroundLayer/VoidBackground.material
 @onready var camera: Camera2D = $Camera2D
@@ -19,6 +22,7 @@ var current_op_index: int = 0
 var dragged_glyph: Node2D = null
 var drag_start_mouse_pos: Vector2 = Vector2.ZERO
 var drag_start_glyph_pos: Vector2 = Vector2.ZERO
+var click_on_empty: bool = false
 var hovered_glyph: Node2D = null
 
 var is_panning: bool = false
@@ -244,6 +248,7 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 		if event.pressed:
 			drag_start_mouse_pos = event.position
 			var clicked_glyph: Node2D = _find_glyph_at(get_global_mouse_position())
+			click_on_empty = clicked_glyph == null
 			if clicked_glyph != null:
 				if event.shift_pressed:
 					_try_split_glyph(clicked_glyph)
@@ -258,7 +263,7 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 		else:
 			if dragged_glyph != null:
 				_finish_drag()
-			else:
+			elif click_on_empty:
 				# Click on empty space drops current operator
 				if event.position.distance_to(drag_start_mouse_pos) < 8.0:
 					var dropped: Node2D = spawn_glyph(get_current_op(), get_global_mouse_position())
@@ -290,13 +295,17 @@ func _start_drag(g: Node2D) -> void:
 	if "grabbed_glyph" in cursor:
 		cursor.grabbed_glyph = g
 
+## Lets go of the held glyph where it is.
+func _end_drag() -> void:
+	if is_instance_valid(dragged_glyph):
+		dragged_glyph.is_grabbed = false
+	dragged_glyph = null
+	cursor.grabbed_glyph = null
+	hud.clear_merge_preview()
+
 func _finish_drag() -> void:
 	var g: Node2D = dragged_glyph
-	dragged_glyph = null
-	if "is_grabbed" in g:
-		g.is_grabbed = false
-	if "grabbed_glyph" in cursor:
-		cursor.grabbed_glyph = null
+	_end_drag()
 
 	# Check merge
 	var target: Node2D = _get_merge_target(g)
@@ -304,18 +313,18 @@ func _finish_drag() -> void:
 		var m: Array = _resolve_merge(g, target)
 		var res: Dictionary = Maths.merge(m[0], m[1], m[2])
 		if res.get("ok", false):
+			# Look up the row operator first: the new text changes the target's width.
+			var between := _get_intermediate_glyph(g, target)
+			if between != null:
+				between.queue_free()
 			target.text = str(res.get("text", target.text))
 			target.bump(Vector2.UP * 60.0)
-			# If there was a row neighbor operator between them, remove it
-			_remove_intermediate_operator(drag_start_glyph_pos, target.global_position)
 			g.queue_free()
-			hud.clear_merge_preview()
 			return
 		else:
 			target.shake()
 			g.shake()
 			hud.show_hint(str(res.get("error", "Cannot merge")), true)
-			hud.clear_merge_preview()
 
 	# Row snapping
 	_snap_to_row(g)
@@ -324,35 +333,39 @@ func _finish_drag() -> void:
 	if g.text == "=":
 		_eval_row_at_equal(g)
 
-	hud.clear_merge_preview()
+## x for a glyph of this width in the slot right (dir 1) or left (dir -1) of g.
+func _slot_x(g: Node2D, new_width: float, dir: float) -> float:
+	return g.global_position.x + dir * ((g.width + new_width) / 2.0 + GAP)
+
+## Empty space between two glyphs along x. Negative when they overlap.
+func _gap_between(a: Node2D, b: Node2D) -> float:
+	return absf(a.global_position.x - b.global_position.x) - (a.width + b.width) / 2.0
 
 func _snap_to_row(g: Node2D) -> void:
 	var closest: Node2D = null
-	var min_dist: float = 99999.0
+	var min_gap: float = ROW_GAP
 	for other in glyphs_container.get_children():
-		if other == g or not is_instance_valid(other):
+		if other == g or other.is_queued_for_deletion():
 			continue
-		var dy: float = absf(g.global_position.y - other.global_position.y)
-		var dx: float = absf(g.global_position.x - other.global_position.x)
-		if dy < 32.0 and dx < (CELL_W * 1.5):
-			var dist: float = g.global_position.distance_to(other.global_position)
-			if dist < min_dist:
-				min_dist = dist
-				closest = other
+		if absf(g.global_position.y - other.global_position.y) < 32.0 and _gap_between(g, other) < min_gap:
+			min_gap = _gap_between(g, other)
+			closest = other
 
 	if closest != null:
 		g.global_position.y = closest.global_position.y
-		var step_x: float = CELL_W if g.global_position.x >= closest.global_position.x else -CELL_W
-		g.global_position.x = closest.global_position.x + step_x
-		while true:
-			var occupied := false
+		var dir: float = 1.0 if g.global_position.x >= closest.global_position.x else -1.0
+		g.global_position.x = _slot_x(closest, g.width, dir)
+		# Slot taken: step past whoever is there. Each step only moves further along dir.
+		var moved := true
+		while moved:
+			moved = false
 			for other in glyphs_container.get_children():
-				if other != g and is_instance_valid(other) and other.global_position.distance_to(g.global_position) < 20.0:
-					occupied = true
+				if other != g and not other.is_queued_for_deletion() \
+						and absf(g.global_position.y - other.global_position.y) < 32.0 \
+						and _gap_between(g, other) < GAP - 1.0:
+					g.global_position.x = _slot_x(other, g.width, dir)
+					moved = true
 					break
-			if not occupied:
-				break
-			g.global_position.x += step_x
 
 func _eval_row_at_equal(eq_glyph: Node2D) -> void:
 	var line_glyphs: Array[Node2D] = []
@@ -369,14 +382,14 @@ func _eval_row_at_equal(eq_glyph: Node2D) -> void:
 
 	# Must form a contiguous row ending directly before eq_glyph
 	var last_g: Node2D = line_glyphs[line_glyphs.size() - 1]
-	if (eq_glyph.global_position.x - last_g.global_position.x) > (CELL_W * 1.6):
+	if _gap_between(eq_glyph, last_g) > ROW_GAP:
 		return
 
 	var contiguous: Array[Node2D] = [last_g]
 	for i in range(line_glyphs.size() - 2, -1, -1):
 		var prev: Node2D = contiguous[0]
 		var curr: Node2D = line_glyphs[i]
-		if (prev.global_position.x - curr.global_position.x) <= (CELL_W * 1.6):
+		if _gap_between(prev, curr) <= ROW_GAP:
 			contiguous.push_front(curr)
 		else:
 			break
@@ -387,8 +400,8 @@ func _eval_row_at_equal(eq_glyph: Node2D) -> void:
 
 	var res: Dictionary = Maths.eval_row(tokens)
 	if res.get("ok", false):
-		var ans_pos: Vector2 = Vector2(eq_glyph.global_position.x + CELL_W, eq_glyph.global_position.y)
-		spawn_glyph(str(res.get("text", "")), ans_pos)
+		var ans: Node2D = spawn_glyph(str(res.get("text", "")), eq_glyph.global_position)
+		ans.global_position.x = _slot_x(eq_glyph, ans.width, 1.0)
 	else:
 		eq_glyph.shake()
 		hud.show_hint(str(res.get("error", "Syntax error")), true)
@@ -407,10 +420,13 @@ func _try_split_glyph(g: Node2D) -> void:
 	var base_pos: Vector2 = g.global_position
 	var spawned: Array[Node2D] = []
 
-	for i in range(tokens.size()):
-		var tok_pos: Vector2 = base_pos + Vector2((float(i) - float(pulled)) * CELL_W, 0.0)
-		var new_g: Node2D = spawn_glyph(str(tokens[i]), tok_pos)
-		spawned.append(new_g)
+	for token in tokens:
+		spawned.append(spawn_glyph(str(token), base_pos))
+	# The pulled piece stays where g was, the others line up on both sides of it.
+	for i in range(pulled - 1, -1, -1):
+		spawned[i].global_position.x = _slot_x(spawned[i + 1], spawned[i].width, -1.0)
+	for i in range(pulled + 1, spawned.size()):
+		spawned[i].global_position.x = _slot_x(spawned[i - 1], spawned[i].width, 1.0)
 
 	g.queue_free()
 
@@ -428,33 +444,27 @@ func _get_merge_target(dragged: Node2D) -> Node2D:
 	return null
 
 func _resolve_merge(dragged: Node2D, target: Node2D) -> Array:
-	var op := _find_intermediate_operator(drag_start_glyph_pos, target.global_position)
-	if op.is_empty():
+	var between := _get_intermediate_glyph(dragged, target)
+	if between == null:
 		return [target.text, get_current_op(), dragged.text]
 	if drag_start_glyph_pos.x < target.global_position.x:
-		return [dragged.text, op, target.text]
-	return [target.text, op, dragged.text]
+		return [dragged.text, between.text, target.text]
+	return [target.text, between.text, dragged.text]
 
-func _find_intermediate_operator(pos_a: Vector2, pos_b: Vector2) -> String:
-	var g := _get_intermediate_glyph(pos_a, pos_b)
-	return g.text if g != null else ""
-
-func _remove_intermediate_operator(pos_a: Vector2, pos_b: Vector2) -> void:
-	var g := _get_intermediate_glyph(pos_a, pos_b)
-	if g != null:
-		g.queue_free()
-
-func _get_intermediate_glyph(pos_a: Vector2, pos_b: Vector2) -> Node2D:
-	if absf(pos_a.y - pos_b.y) > 25.0:
-		return null
-	var min_x: float = minf(pos_a.x, pos_b.x)
-	var max_x: float = maxf(pos_a.x, pos_b.x)
-	if (max_x - min_x) > (CELL_W * 2.5):
+## The row operator that sat between the target and where the dragged glyph started.
+func _get_intermediate_glyph(dragged: Node2D, target: Node2D) -> Node2D:
+	var start := drag_start_glyph_pos
+	var end: Vector2 = target.global_position
+	if absf(start.y - end.y) > 25.0:
 		return null
 	for g in glyphs_container.get_children():
-		if is_instance_valid(g) and g.text != "=" and not Maths.is_number(g.text):
-			if absf(g.global_position.y - pos_a.y) < 25.0 and g.global_position.x > min_x and g.global_position.x < max_x:
-				return g
+		if g == dragged or g.is_queued_for_deletion() or g.text == "=" or Maths.is_number(g.text):
+			continue
+		var x: float = g.global_position.x
+		if absf(g.global_position.y - start.y) < 25.0 and x > minf(start.x, end.x) and x < maxf(start.x, end.x) \
+				and absf(x - start.x) - (g.width + dragged.width) / 2.0 <= ROW_GAP \
+				and _gap_between(g, target) <= ROW_GAP:
+			return g
 	return null
 
 func _find_glyph_at(pos: Vector2) -> Node2D:
@@ -549,17 +559,20 @@ func canvas_data() -> Dictionary:
 			})
 	var cur_name: String = "Canvas"
 	var cur_age: int = 16
+	var ops: Array = available_ops.duplicate()
 	var save_node: Node = get_node_or_null("/root/Save")
 	if save_node != null and "current" in save_node and save_node.current is Dictionary:
 		cur_name = str(save_node.current.get("name", "Canvas"))
 		cur_age = int(save_node.current.get("age", 16))
+		if save_node.current.get("ops") is Array:
+			ops = save_node.current["ops"].duplicate()
 
 	return {
 		"version": 1,
 		"name": cur_name,
 		"updated": int(Time.get_unix_time_from_system()),
 		"age": cur_age,
-		"ops": available_ops.duplicate(),
+		"ops": ops,
 		"camera": {
 			"x": camera.position.x,
 			"y": camera.position.y,
@@ -572,15 +585,22 @@ func save_state() -> void:
 	var save_node: Node = get_node_or_null("/root/Save")
 	if save_node != null and "current_id" in save_node:
 		if str(save_node.current_id) != "":
-			save_node.current = canvas_data()
+			# Same dict object: the open settings overlay is editing it.
+			save_node.current.merge(canvas_data(), true)
 			if save_node.has_method("write"):
 				save_node.write(save_node.current_id, save_node.current)
 
 func _open_pause_menu() -> void:
+	# The release won't reach us while paused, so let go of everything now.
+	_end_drag()
+	click_on_empty = false
+	is_panning = false
+	cursor.paused = true
 	save_state()
 	hud.set_pause_menu_visible(true)
 
 func _on_resume() -> void:
+	cursor.paused = false
 	hud.set_pause_menu_visible(false)
 
 func _on_settings() -> void:
