@@ -65,6 +65,23 @@ func _init() -> void:
 	_check(save.load_save(no_bak).is_empty(), "broken json with no .bak loads as {}")
 	save.delete(no_bak)
 
+	# The file is still broken here. Writing over it must not push it into .bak.
+	var good: Dictionary = save.load_save(id)
+	save.write(id, good)
+	f = FileAccess.open("user://saves/%s.json" % id, FileAccess.WRITE)
+	f.store_string("{ broken again")
+	f.close()
+	save.write(id, good)
+	var bak := JSON.parse_string(FileAccess.get_file_as_string("user://saves/%s.json.bak" % id)) as Dictionary
+	_check(bak != null and bak.get("name") == "Test Renamed", "a broken file never replaces a good .bak")
+
+	# A crash between write()'s two renames leaves only the .bak.
+	DirAccess.remove_absolute("user://saves/%s.json" % id)
+	_check(save.list().any(func(e): return e.get("id") == id), "a save with only a .bak is still listed")
+	var other: String = save.new_save("Test Round", 5)
+	_check(other != id, "a new save never reuses the id of a .bak-only save")
+	save.delete(other)
+
 	_check(save.load_save("../escape").is_empty(), "ids can't reach outside the saves folder")
 
 	save.delete(id)

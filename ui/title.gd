@@ -18,6 +18,8 @@ var _selected := ""
 var _pending_age := 0
 
 func _ready() -> void:
+	# The canvas hides the system pointer for its own cursor. Menus need it back.
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	theme = Settings.ui_theme()
 	_build()
 	_refresh()
@@ -190,7 +192,6 @@ func _on_delete() -> void:
 	if id == "":
 		return
 	var dlg := ConfirmationDialog.new()
-	dlg.theme = theme
 	dlg.title = "Delete"
 	dlg.dialog_text = "Delete \"%s\"? This can't be undone." % _name_of(id)
 	dlg.ok_button_text = "Delete"
@@ -198,9 +199,8 @@ func _on_delete() -> void:
 		Save.delete(id)
 		_refresh()
 	)
-	dlg.canceled.connect(dlg.queue_free)
-	add_child(dlg)
-	dlg.popup_centered()
+	Settings.popup_dialog(self, dlg)
+	dlg.get_cancel_button().grab_focus()  # a stray Enter must not delete
 
 func _on_settings() -> void:
 	var overlay: Node = load(SETTINGS_SCENE).instantiate()
@@ -212,20 +212,19 @@ func _on_quit() -> void:
 
 func _ask_name(value: String, on_ok: Callable) -> void:
 	var dlg := ConfirmationDialog.new()
-	dlg.theme = theme
 	dlg.title = "Name"
-	dlg.min_size = Vector2i(480, 170)
+	dlg.min_size = Vector2i(560, 0)
 	var edit := LineEdit.new()
 	edit.text = value
+	edit.max_length = 40
+	edit.add_theme_font_size_override("font_size", 34)
 	dlg.add_child(edit)
 	dlg.register_text_enter(edit)
 	dlg.confirmed.connect(func() -> void:
-		on_ok.call(edit.text.strip_edges())
-		dlg.queue_free()
+		var typed := edit.text.strip_edges()
+		on_ok.call(typed if typed != "" else value)  # no blank names in the list
 	)
-	dlg.canceled.connect(dlg.queue_free)
-	add_child(dlg)
-	dlg.popup_centered()
+	Settings.popup_dialog(self, dlg)
 	edit.grab_focus()
 	edit.select_all()
 

@@ -53,10 +53,13 @@ func write(id: String, data: Dictionary) -> void:
 	if f == null:
 		push_error("Save: can't write %s (%s)" % [tmp, error_string(FileAccess.get_open_error())])
 		return
-	f.store_string(JSON.stringify(data, "\t"))
+	var stored := f.store_string(JSON.stringify(data, "\t"))
 	f.close()
-	DirAccess.remove_absolute(path + ".bak")
-	if FileAccess.file_exists(path):
+	if not stored or _read(tmp).is_empty():  # full disk: keep the old files
+		push_error("Save: %s was not written fully" % tmp)
+		return
+	# Only a readable file may replace the .bak, which may be the last good copy.
+	if not _read(path).is_empty():
 		DirAccess.rename_absolute(path, path + ".bak")
 	DirAccess.rename_absolute(tmp, path)
 
@@ -106,9 +109,11 @@ func _files() -> PackedStringArray:
 	var d := DirAccess.open(DIR)
 	if d == null:
 		return out
+	# A crash between the two renames in write() leaves only the .bak.
 	for f in d.get_files():
-		if f.ends_with(".json"):
-			out.append(f)
+		var file := f.trim_suffix(".bak")
+		if file.ends_with(".json") and not out.has(file):
+			out.append(file)
 	return out
 
 ## ids become file names, so only letters, digits and _ are allowed.
@@ -134,7 +139,7 @@ func _unique(name: String) -> String:
 	var base := _slug(name)
 	var id := base
 	var n := 2
-	while FileAccess.file_exists(_path(id)):
+	while FileAccess.file_exists(_path(id)) or FileAccess.file_exists(_path(id) + ".bak"):
 		id = "%s_%d" % [base, n]
 		n += 1
 	return id

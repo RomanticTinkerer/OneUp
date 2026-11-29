@@ -29,10 +29,10 @@ func _ready() -> void:
 	box.add_child(title)
 
 	var grid := GridContainer.new()
-	grid.columns = 5
+	grid.columns = 7  # two full rows
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	grid.add_theme_constant_override("h_separation", 24)
-	grid.add_theme_constant_override("v_separation", 24)
+	grid.add_theme_constant_override("h_separation", 18)
+	grid.add_theme_constant_override("v_separation", 18)
 	box.add_child(grid)
 	for age in AGES:
 		grid.add_child(_number(str(age), age))
@@ -40,17 +40,18 @@ func _ready() -> void:
 
 	var back := Button.new()
 	back.text = "Back"
-	back.flat = true
+	back.custom_minimum_size = Vector2(240, 72)
 	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	back.add_theme_font_size_override("font_size", 22)
+	back.add_theme_font_size_override("font_size", 32)
 	back.pressed.connect(queue_free)
 	box.add_child(back)
+	back.grab_focus()  # takes the focus off whatever is hidden behind us
 
 func _number(text: String, age: int) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(150, 110)
-	b.add_theme_font_size_override("font_size", 52)
+	b.custom_minimum_size = Vector2(150, 140)
+	b.add_theme_font_size_override("font_size", 60)
 	b.pressed.connect(func() -> void: picked.emit(age))
 	return b
 

@@ -1,5 +1,6 @@
-extends Control
-## Settings overlay.
+extends CanvasLayer
+## Settings overlay. It's a CanvasLayer above the HUD, so it covers the pause menu
+## and ignores the canvas camera.
 ## Always the global settings. Opened with a save dictionary it also shows that
 ## canvas's age and one toggle per operator (the "advanced" part).
 
@@ -10,6 +11,7 @@ const AGE_SCENE := "res://ui/age.tscn"
 const Maths := preload("res://math.gd")
 
 var _data = null
+var _root: Control
 var _age_label: Label
 var _ops_box: VBoxContainer
 
@@ -20,7 +22,6 @@ func open(save_data = null) -> void:
 		_build()
 
 func _ready() -> void:
-	theme = Settings.ui_theme()
 	_build()
 
 func _build() -> void:
@@ -28,10 +29,15 @@ func _build() -> void:
 		remove_child(c)
 		c.queue_free()
 
+	_root = Control.new()
+	_root.theme = Settings.ui_theme()
+	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_root)
+
 	var bg := ColorRect.new()
 	bg.color = Color("08080b")
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
+	_root.add_child(bg)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -39,10 +45,15 @@ func _build() -> void:
 		margin.add_theme_constant_override("margin_" + side, 64)
 	for side in ["top", "bottom"]:
 		margin.add_theme_constant_override("margin_" + side, 40)
-	add_child(margin)
+	_root.add_child(margin)
 
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	var inset := StyleBoxEmpty.new()  # room for focus rings and the scrollbar
+	inset.content_margin_left = 12
+	inset.content_margin_right = 28
+	scroll.add_theme_stylebox_override("panel", inset)
 	margin.add_child(scroll)
 
 	var col := VBoxContainer.new()
@@ -59,9 +70,11 @@ func _build() -> void:
 	head.add_child(title)
 	var close := Button.new()
 	close.text = "Close"
-	close.custom_minimum_size = Vector2(140, 56)
+	close.custom_minimum_size = Vector2(180, 64)
 	close.pressed.connect(_close)
 	head.add_child(close)
+	# Take the focus, or Space would press the pause menu button behind us again.
+	close.grab_focus()
 
 	_section(col, "This computer")
 
@@ -104,7 +117,7 @@ func _build() -> void:
 		age_row.add_child(_age_label)
 		var change := Button.new()
 		change.text = "Change"
-		change.custom_minimum_size = Vector2(140, 48)
+		change.custom_minimum_size = Vector2(180, 64)
 		change.pressed.connect(_change_age)
 		age_row.add_child(change)
 		col.add_child(age_row)
@@ -149,7 +162,6 @@ func _build_ops() -> void:
 	for c in _ops_box.get_children():
 		_ops_box.remove_child(c)
 		c.queue_free()
-	var ops: Array = _data["ops"]
 	# An operator's "group" may be a group id or a group name; accept both, and
 	# still show operators whose group is unknown instead of losing them.
 	var groups: Array = Maths.GROUPS.duplicate()
@@ -177,21 +189,24 @@ func _build_ops() -> void:
 		_ops_box.add_child(head)
 		var grid := GridContainer.new()
 		grid.columns = 4
-		grid.add_theme_constant_override("h_separation", 12)
+		grid.add_theme_constant_override("h_separation", 90)
 		_ops_box.add_child(grid)
 		for op in in_group:
-			grid.add_child(_op_toggle(op, ops))
+			grid.add_child(_op_toggle(op))
 
-func _op_toggle(op: Dictionary, ops: Array) -> CheckButton:
+func _op_toggle(op: Dictionary) -> CheckButton:
 	var id := str(op.get("id", ""))
 	var always := id == "=" or str(op.get("label", "")) == "="
 	var c := CheckButton.new()
+	c.custom_minimum_size = Vector2(190, 52)
+	c.add_theme_font_size_override("font_size", 34)
 	c.text = str(op.get("label", id))
-	c.button_pressed = always or ops.has(id)
+	c.button_pressed = always or _data["ops"].has(id)
 	c.disabled = always
 	if always:
 		return c  # = is always on and can't be switched off
 	c.toggled.connect(func(on: bool) -> void:
+		var ops: Array = _data["ops"]  # read now: an autosave may swap the array
 		if on:
 			if not ops.has(id):
 				ops.append(id)
@@ -204,13 +219,12 @@ func _op_toggle(op: Dictionary, ops: Array) -> CheckButton:
 func _change_age() -> void:
 	var picker: Node = load(AGE_SCENE).instantiate()
 	picker.picked.connect(_on_age_picked.bind(picker))
-	add_child(picker)
+	_root.add_child(picker)
 
 func _on_age_picked(age: int, picker: Node) -> void:
 	picker.queue_free()
 	var group: Dictionary = Maths.group_for_age(age)
 	var dlg := ConfirmationDialog.new()
-	dlg.theme = theme
 	dlg.title = "Change age"
 	dlg.dialog_text = "Change this canvas to age %d (%s)?\nIts operators go back to that age's defaults." % [age, str(group.get("name", ""))]
 	dlg.ok_button_text = "Change"
@@ -221,6 +235,4 @@ func _on_age_picked(age: int, picker: Node) -> void:
 		_build_ops()
 		ops_changed.emit()
 	)
-	dlg.canceled.connect(dlg.queue_free)
-	add_child(dlg)
-	dlg.popup_centered()
+	Settings.popup_dialog(_root, dlg)
