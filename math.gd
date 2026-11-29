@@ -10,6 +10,9 @@ const INT64_MIN: int = -9223372036854775807 - 1
 const FLOAT_LIMIT: float = 1e308
 const FUNCTIONS: Array = ["√", "abs", "sin", "cos", "tan", "log", "ln"]
 const TOO_BIG := "that number is too big"
+const TOO_SMALL := "that number is too small"
+## Typed name → symbol.
+const CONSTANT_NAMES := {"pi": "π", "tau": "τ", "phi": "φ", "e": "e"}
 
 const OPERATORS: Array = [
 	{"id": "+", "label": "+", "preset": "counting"},
@@ -23,6 +26,8 @@ const OPERATORS: Array = [
 	{"id": "√", "label": "√", "preset": "powers"},
 	{"id": "%", "label": "%", "preset": "powers"},
 	{"id": "π", "label": "π", "preset": "powers"},
+	{"id": "τ", "label": "τ", "preset": "powers"},
+	{"id": "φ", "label": "φ", "preset": "powers"},
 	{"id": "i", "label": "i", "preset": "everything"},
 	{"id": "e", "label": "e", "preset": "everything"},
 	{"id": "!", "label": "!", "preset": "everything"},
@@ -57,13 +62,13 @@ const PRESETS: Array = [
 	{
 		"id": "powers",
 		"name": "Powers",
-		"ops": ["+", "−", "=", "×", "÷", "(", ")", "^", "√", "%", "π"],
+		"ops": ["+", "−", "=", "×", "÷", "(", ")", "^", "√", "%", "π", "τ", "φ"],
 		"max_number": 0
 	},
 	{
 		"id": "everything",
 		"name": "Everything",
-		"ops": ["+", "−", "=", "×", "÷", "(", ")", "^", "√", "%", "π", "i", "e", "!", "abs", "sin", "cos", "tan", "log", "ln"],
+		"ops": ["+", "−", "=", "×", "÷", "(", ")", "^", "√", "%", "π", "τ", "φ", "i", "e", "!", "abs", "sin", "cos", "tan", "log", "ln"],
 		"max_number": 0
 	}
 ]
@@ -89,14 +94,26 @@ static func _op_set(ops: Array) -> Array:
 	return out
 
 static func is_number(token: String) -> bool:
-	var s = token.strip_edges()
-	if s == "π" or s == "e":
-		return true
-	var p = _parse_number(s)
-	return p.get("ok", false)
+	return _parse_number(token).get("ok", false)
+
+## True for operations that take one number.
+static func is_unary(op: String) -> bool:
+	return op in FUNCTIONS or op == "!" or op == "%"
+
+## A one-number operation on a number text: {ok, text} or {ok, error}.
+static func apply_unary(op: String, text: String) -> Dictionary:
+	if not is_unary(op):
+		return _fail(_label(op) + " doesn't work on just one number")
+	if not is_number(text):
+		return _fail(_label(op) + " needs a number")
+	return eval_row([text, op] if op in ["!", "%"] else [op, text])
 
 ## decimals shows exact fractions as decimals. The stored text stays exact.
 static func display(text: String, decimals: bool = false) -> String:
+	if text.begins_with("-") or text.begins_with("−"):
+		var z := _parse_number(text)
+		if z.get("ok", false) and not z.approx and z.re_n == 0 and z.im_n == 0:
+			return "0"  # there's no −0
 	if not text.begins_with("≈"):
 		return _display_decimal(text) if decimals else text
 	var p = _parse_number(text)
@@ -206,10 +223,9 @@ static func split(text: String, op: String) -> Dictionary:
 	if norm_op == "^":
 		# Biggest power first, so the base is the smallest one. n < 2^63, so k <= 62.
 		for k in range(62, 1, -1):
-			var root := int(round(pow(float(n), 1.0 / k))) if n > 1 else 0
-			for b in [root - 1, root, root + 1]:
-				if b >= 2 and _int_pow(b, k) == n:
-					return _split_ok([str(b), "^", str(k)])
+			var b := _int_root(n, k) if n > 1 else -1
+			if b >= 2:
+				return _split_ok([str(b), "^", str(k)])
 		return _fail(cant)
 
 	if n < 0:
@@ -231,6 +247,16 @@ static func _int_pow(base: int, k: int) -> int:
 			return -1
 		out = m.val
 	return out
+
+## The whole number whose kth power is n, or -1 if there isn't one.
+static func _int_root(n: int, k: int) -> int:
+	if n < 0:
+		return -1
+	var near := int(round(pow(float(n), 1.0 / k)))
+	for b in [near - 1, near, near + 1]:
+		if b >= 0 and _int_pow(b, k) == n:
+			return b
+	return -1
 
 static func _fail(error: String) -> Dictionary:
 	return {"ok": false, "error": error}
@@ -279,7 +305,8 @@ static func eval_row(tokens: Array) -> Dictionary:
 		elif raw[i] == "/":
 			raw[i] = "÷"
 
-	# Insert implicit multiplication
+	# Insert implicit multiplication. It ranks the same as × and ÷, left to right,
+	# so 1 ÷ 2 π is (1 ÷ 2) × π and 6 ÷ 2(1 + 2) is 9.
 	var with_mul: Array = []
 	for i in range(raw.size()):
 		var tok: String = raw[i]
@@ -290,6 +317,9 @@ static func eval_row(tokens: Array) -> Dictionary:
 					var left := _bare_left(with_mul)
 					if not left.is_empty():
 						return _fail("put an operator between %s and %s" % [left, tok])
+					# (2) -3 reads as 2 minus 3, so it can't quietly become 2 × −3.
+					if tok.begins_with("-") or tok.begins_with("−"):
+						return _fail("put an operator before " + tok)
 				with_mul.append("×")
 		with_mul.append(tok)
 
@@ -394,7 +424,7 @@ static func _can_follow_mul(tok: String) -> bool:
 	return tok == "(" or tok in FUNCTIONS or is_number(tok)
 
 static func _is_bare_number(tok: String) -> bool:
-	return is_number(tok) and not tok in ["π", "e", "i"]
+	return is_number(tok) and not (tok == "i" or tok in CONSTANT_NAMES.values())
 
 ## The operand ending `before` if it's a plain number (with any ! or % on it).
 ## "" if it's a constant, a bracket group or a function call: those may multiply
@@ -558,35 +588,40 @@ static func _make_exact(re_n: int, re_d: int = 1, im_n: int = 0, im_d: int = 1) 
 	return {"ok": true, "approx": false, "re_n": re_n, "re_d": re_d, "im_n": im_n, "im_d": im_d}
 
 static func _make_approx(re: float, im: float = 0.0, overflow: bool = false) -> Dictionary:
-	var val = {"ok": true, "approx": true, "re": re, "im": im, "overflow": overflow}
+	# + 0.0 turns −0.0 into 0.0, which also keeps ln on the right side of its cut.
+	var val = {"ok": true, "approx": true, "re": re + 0.0, "im": im + 0.0, "overflow": overflow}
 	return _apply_snap(val)
 
+## A float that lands on a simple fraction (up to twelfths) becomes exact: sin(π/6) is 1/2.
 static func _apply_snap(val: Dictionary) -> Dictionary:
 	if not val.approx or val.get("overflow", false):
 		return val
-	var re_snapped = false
-	var im_snapped = false
-	var r_int = 0
-	var i_int = 0
-	if abs(val.re) < 9e14:
-		var r = round(val.re)
-		if abs(val.re - r) < 1e-9:
-			r_int = int(r)
-			re_snapped = true
-	if abs(val.im) < 9e14:
-		var i = round(val.im)
-		if abs(val.im - i) < 1e-9:
-			i_int = int(i)
-			im_snapped = true
-	if abs(val.im) < 1e-9:
-		val.im = 0.0
-		i_int = 0
-		im_snapped = true
-	if re_snapped and im_snapped:
-		return _make_exact(r_int, 1, i_int, 1)
-	elif re_snapped and val.im == 0.0:
-		return _make_exact(r_int, 1, 0, 1)
+	var re := _snap_part(val.re)
+	var im := _snap_part(val.im)
+	if re.ok and im.ok:
+		return _make_exact(re.n, re.d, im.n, im.d)
 	return val
+
+## Only float noise is forgiven, and a tiny number never becomes 0.
+## ponytail: stops at 1e6, past that √(n² + 1) is too close to n to tell apart.
+static func _snap_part(f: float) -> Dictionary:
+	if f == 0.0:
+		return {"ok": true, "n": 0, "d": 1}
+	if absf(f) <= 1e6:
+		for d in range(1, 13):
+			var n := roundf(f * d)
+			if n != 0.0 and absf(f - n / d) <= 4e-15 * maxf(1.0, absf(f)):
+				return {"ok": true, "n": int(n), "d": d}
+	return {"ok": false}
+
+## 0 if v is only rounding noise left over from parts of size `scale`.
+## π − π leftovers go, a real small number like e^−30 stays.
+static func _cancel(v: float, scale: float) -> float:
+	return 0.0 if absf(v) <= minf(4e-15 * scale, 1e-12) else v
+
+## sin or cos of `angle` that should be 0 comes out as 0 (sin π).
+static func _wave(v: float, angle: float) -> float:
+	return _cancel(v, absf(angle)) if absf(angle) >= 1.0 else v
 
 # --- Safe integer arithmetic ---
 
@@ -673,8 +708,8 @@ static func _add(a: Dictionary, b: Dictionary) -> Dictionary:
 		if r.ok and i.ok:
 			return {"ok": true, "val": _make_exact(r.n, r.d, i.n, i.d)}
 	# Float fallback
-	var re = _to_float_re(a) + _to_float_re(b)
-	var im = _to_float_im(a) + _to_float_im(b)
+	var re = _cancel(_to_float_re(a) + _to_float_re(b), maxf(absf(_to_float_re(a)), absf(_to_float_re(b))))
+	var im = _cancel(_to_float_im(a) + _to_float_im(b), maxf(absf(_to_float_im(a)), absf(_to_float_im(b))))
 	var ovf: bool = a.get("overflow", false) or b.get("overflow", false) or (not a.approx and not b.approx)
 	return {"ok": true, "val": _make_approx(re, im, ovf)}
 
@@ -684,8 +719,8 @@ static func _sub(a: Dictionary, b: Dictionary) -> Dictionary:
 		var i = _rat_sub(a.im_n, a.im_d, b.im_n, b.im_d)
 		if r.ok and i.ok:
 			return {"ok": true, "val": _make_exact(r.n, r.d, i.n, i.d)}
-	var re = _to_float_re(a) - _to_float_re(b)
-	var im = _to_float_im(a) - _to_float_im(b)
+	var re = _cancel(_to_float_re(a) - _to_float_re(b), maxf(absf(_to_float_re(a)), absf(_to_float_re(b))))
+	var im = _cancel(_to_float_im(a) - _to_float_im(b), maxf(absf(_to_float_im(a)), absf(_to_float_im(b))))
 	var ovf: bool = a.get("overflow", false) or b.get("overflow", false) or (not a.approx and not b.approx)
 	return {"ok": true, "val": _make_approx(re, im, ovf)}
 
@@ -709,8 +744,11 @@ static func _mul(a: Dictionary, b: Dictionary) -> Dictionary:
 	var a_im = _to_float_im(a)
 	var b_re = _to_float_re(b)
 	var b_im = _to_float_im(b)
-	var re = a_re * b_re - a_im * b_im
-	var im = a_re * b_im + a_im * b_re
+	var re = _cancel(a_re * b_re - a_im * b_im, absf(a_re * b_re) + absf(a_im * b_im))
+	var im = _cancel(a_re * b_im + a_im * b_re, absf(a_re * b_im) + absf(a_im * b_re))
+	# Two numbers that aren't 0 never multiply to 0.
+	if re == 0.0 and im == 0.0 and (a_re != 0.0 or a_im != 0.0) and (b_re != 0.0 or b_im != 0.0):
+		return _fail(TOO_SMALL)
 	var ovf: bool = a.get("overflow", false) or b.get("overflow", false) or (not a.approx and not b.approx)
 	return {"ok": true, "val": _make_approx(re, im, ovf)}
 
@@ -759,12 +797,29 @@ static func _div(a: Dictionary, b: Dictionary) -> Dictionary:
 		var denom = b_re * b_re + b_im * b_im
 		if denom == 0.0:
 			return _fail("can't divide by 0")
-		re = (a_re * b_re + a_im * b_im) / denom
-		im = (a_im * b_re - a_re * b_im) / denom
+		re = _cancel(a_re * b_re + a_im * b_im, absf(a_re * b_re) + absf(a_im * b_im)) / denom
+		im = _cancel(a_im * b_re - a_re * b_im, absf(a_im * b_re) + absf(a_re * b_im)) / denom
+	if re == 0.0 and im == 0.0 and (a_re != 0.0 or a_im != 0.0):
+		return _fail(TOO_SMALL)
 	var ovf: bool = a.get("overflow", false) or b.get("overflow", false) or (not a.approx and not b.approx)
 	return {"ok": true, "val": _make_approx(re, im, ovf)}
 
+## 0^0 is 1. A fraction power of a negative number takes the principal complex
+## root, so (−8)^(1/3) is 1 + √3 i, and ^(1/2) always matches √.
 static func _pow(a: Dictionary, b: Dictionary) -> Dictionary:
+	if not b.approx and b.im_n == 0 and b.re_d > 1:
+		var root := {}
+		if b.re_d == 2:
+			root = _eval_sqrt(a).val
+		elif b.re_d <= 62 and not a.approx and a.im_n == 0:
+			var top := _int_root(a.re_n, b.re_d)
+			var bottom := _int_root(a.re_d, b.re_d)
+			if top >= 0 and bottom >= 0:
+				root = _make_exact(top, bottom)
+		if not root.is_empty():
+			if b.re_n == 1:
+				return {"ok": true, "val": root}
+			return _pow(root, _make_exact(b.re_n))
 	var exact_int: bool = not a.approx and not b.approx and b.im_n == 0 and b.re_d == 1
 	if exact_int:
 		var k: int = b.re_n
@@ -790,16 +845,21 @@ static func _pow(a: Dictionary, b: Dictionary) -> Dictionary:
 	var b_re = _to_float_re(b)
 	var b_im = _to_float_im(b)
 	# An exact whole power that didn't fit must stay ≈, never snap back.
-	var ovf: bool = a.get("overflow", false) or b.get("overflow", false) or exact_int
+	var ovf: bool = a.get("overflow", false) or b.get("overflow", false) or (exact_int and not a.approx)
 	if a_re == 0.0 and a_im == 0.0:
 		if b_re > 0.0:
 			return {"ok": true, "val": _make_exact(0)}
 		if b_re == 0.0 and b_im == 0.0:
 			return {"ok": true, "val": _make_exact(1)}
-		return _fail("can't divide by 0")
+		if b_im == 0.0:
+			return _fail("can't divide by 0")
+		return _fail("0 to that power has no answer")
 	# Real answer: pow() has no leftover imaginary dust, unlike exp(b ln a).
 	if a_im == 0.0 and b_im == 0.0 and (a_re > 0.0 or b_re == round(b_re)):
-		return {"ok": true, "val": _make_approx(pow(a_re, b_re), 0.0, ovf)}
+		var power := pow(a_re, b_re)
+		if power == 0.0:
+			return _fail(TOO_SMALL)
+		return {"ok": true, "val": _make_approx(power, 0.0, ovf)}
 	# Float complex power: A^B = exp(B * ln(A))
 	var r = sqrt(a_re * a_re + a_im * a_im)
 	var theta = atan2(a_im, a_re)
@@ -807,7 +867,9 @@ static func _pow(a: Dictionary, b: Dictionary) -> Dictionary:
 	var u = b_re * ln_r - b_im * theta
 	var v = b_im * ln_r + b_re * theta
 	var mag = exp(u)
-	return {"ok": true, "val": _make_approx(mag * cos(v), mag * sin(v), ovf)}
+	if mag == 0.0:
+		return _fail(TOO_SMALL)
+	return {"ok": true, "val": _make_approx(mag * _wave(cos(v), v), mag * _wave(sin(v), v), ovf)}
 
 static func _eval_sqrt(val: Dictionary) -> Dictionary:
 	if not val.approx and val.im_n == 0:
@@ -835,6 +897,14 @@ static func _eval_sqrt(val: Dictionary) -> Dictionary:
 static func _eval_abs(val: Dictionary) -> Dictionary:
 	if not val.approx and val.im_n == 0:
 		return {"ok": true, "val": _make_exact(abs(val.re_n), val.re_d, 0, 1)}
+	if not val.approx:
+		# |a + bi| = √(a² + b²), exact when the squares fit.
+		var a2 := _rat_mul(val.re_n, val.re_d, val.re_n, val.re_d)
+		var b2 := _rat_mul(val.im_n, val.im_d, val.im_n, val.im_d)
+		if a2.ok and b2.ok:
+			var sum := _rat_add(a2.n, a2.d, b2.n, b2.d)
+			if sum.ok:
+				return _eval_sqrt(_make_exact(sum.n, sum.d))
 	return {"ok": true, "val": _make_approx(_magnitude(_to_float_re(val), _to_float_im(val)), 0.0)}
 
 ## sqrt(a² + b²) without overflowing on the way.
@@ -848,32 +918,31 @@ static func _eval_sin(val: Dictionary) -> Dictionary:
 	var a = _to_float_re(val)
 	var b = _to_float_im(val)
 	if b == 0.0:
-		return {"ok": true, "val": _make_approx(sin(a), 0.0)}
-	var re = sin(a) * ((exp(b) + exp(-b)) / 2.0)
-	var im = cos(a) * ((exp(b) - exp(-b)) / 2.0)
+		return {"ok": true, "val": _make_approx(_wave(sin(a), a), 0.0)}
+	var re = _wave(sin(a), a) * ((exp(b) + exp(-b)) / 2.0)
+	var im = _wave(cos(a), a) * ((exp(b) - exp(-b)) / 2.0)
 	return {"ok": true, "val": _make_approx(re, im)}
 
 static func _eval_cos(val: Dictionary) -> Dictionary:
 	var a = _to_float_re(val)
 	var b = _to_float_im(val)
 	if b == 0.0:
-		return {"ok": true, "val": _make_approx(cos(a), 0.0)}
-	var re = cos(a) * ((exp(b) + exp(-b)) / 2.0)
-	var im = -sin(a) * ((exp(b) - exp(-b)) / 2.0)
+		return {"ok": true, "val": _make_approx(_wave(cos(a), a), 0.0)}
+	var re = _wave(cos(a), a) * ((exp(b) + exp(-b)) / 2.0)
+	var im = -_wave(sin(a), a) * ((exp(b) - exp(-b)) / 2.0)
 	return {"ok": true, "val": _make_approx(re, im)}
 
 static func _eval_tan(val: Dictionary) -> Dictionary:
 	var a = _to_float_re(val)
 	var b = _to_float_im(val)
 	if b == 0.0:
-		var c = cos(a)
-		if abs(c) < 1e-15:
+		if _wave(cos(a), a) == 0.0:
 			return _fail("tan has no answer there")
-		return {"ok": true, "val": _make_approx(tan(a), 0.0)}
-	var s_re = sin(a) * ((exp(b) + exp(-b)) / 2.0)
-	var s_im = cos(a) * ((exp(b) - exp(-b)) / 2.0)
-	var c_re = cos(a) * ((exp(b) + exp(-b)) / 2.0)
-	var c_im = -sin(a) * ((exp(b) - exp(-b)) / 2.0)
+		return {"ok": true, "val": _make_approx(0.0 if _wave(sin(a), a) == 0.0 else tan(a), 0.0)}
+	var s_re = _wave(sin(a), a) * ((exp(b) + exp(-b)) / 2.0)
+	var s_im = _wave(cos(a), a) * ((exp(b) - exp(-b)) / 2.0)
+	var c_re = _wave(cos(a), a) * ((exp(b) + exp(-b)) / 2.0)
+	var c_im = -_wave(sin(a), a) * ((exp(b) - exp(-b)) / 2.0)
 	var denom = c_re * c_re + c_im * c_im
 	if denom == 0.0:
 		return _fail("tan has no answer there")
@@ -988,6 +1057,10 @@ static func _parse_number(s: String) -> Dictionary:
 		s = s.substr(1).strip_edges()
 	if s == "π":
 		return _make_approx(PI, 0.0)
+	if s == "τ":
+		return _make_approx(TAU, 0.0)
+	if s == "φ":
+		return _make_approx((1.0 + sqrt(5.0)) / 2.0, 0.0)
 	if s == "e":
 		return _make_approx(exp(1.0), 0.0)
 
@@ -1068,9 +1141,8 @@ static func _format_value(val: Dictionary) -> String:
 			i_str = _format_rational(im_n, im_d) + "i"
 		return r_str + i_str
 	else:
-		var re_str = String.num_scientific(val.re) if (abs(val.re) >= 1e16 or (abs(val.re) < 1e-4 and val.re != 0.0)) else str(val.re)
-		var im_abs = abs(val.im)
-		var im_s = String.num_scientific(val.im) if (im_abs >= 1e16 or (im_abs < 1e-4 and val.im != 0.0)) else str(val.im)
+		var re_str := _float_text(val.re)
+		var im_s := _float_text(val.im)
 		if val.im == 0.0:
 			return "≈" + re_str
 		if val.re == 0.0:
@@ -1083,6 +1155,12 @@ static func _format_value(val: Dictionary) -> String:
 		else:
 			var part = "-i" if val.im == -1.0 else (im_s + "i")
 			return "≈" + re_str + part
+
+## Every digit, so a stored ≈ number reads back unchanged. str() drops the last few.
+static func _float_text(f: float) -> String:
+	if f == roundf(f) and absf(f) < 1e15:
+		return str(f)
+	return String.num_scientific(f)
 
 static func _format_sig_figs(f: float, sig: int = 6) -> String:
 	if f == 0.0:

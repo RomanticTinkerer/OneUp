@@ -152,7 +152,7 @@ func _init() -> void:
 	_check(Maths.is_number("12") and Maths.is_number("-3") and Maths.is_number("1/2"), "is_number basic rationals")
 	_check(Maths.is_number("π") and Maths.is_number("e") and Maths.is_number("i"), "is_number constants")
 	_check(not Maths.is_number("+") and not Maths.is_number("sin"), "is_number operators false")
-	_check(Maths.OPERATORS.size() == 20, "OPERATORS size 20 (got %d)" % Maths.OPERATORS.size())
+	_check(Maths.OPERATORS.size() == 22, "OPERATORS size 22 (got %d)" % Maths.OPERATORS.size())
 	_check(Maths.PRESETS.size() == 5, "PRESETS size 5 (got %d)" % Maths.PRESETS.size())
 
 	# huge number text: parses, goes ≈, no engine errors
@@ -228,12 +228,83 @@ func _init() -> void:
 		_check(shown == pair[1], "decimals: %s shows %s (got %s)" % [pair[0], pair[1], shown])
 	_check(Maths.display("1/2") == "1/2", "fractions stay fractions by default")
 
+	_math_rules()
+
 	if _fails == 0:
 		print("all good")
 		quit(0)
 	else:
 		print("check: %d failed" % _fails)
 		quit(1)
+
+## Real math rules. Kids learn from these answers.
+func _math_rules() -> void:
+	for pair in [
+			# float noise becomes the exact answer
+			["sin ( π ÷ 6 )", "1/2"], ["cos ( π ÷ 3 )", "1/2"], ["tan ( π ÷ 4 )", "1"], ["√ 2 × √ 2", "2"],
+			["( √ 3 ) ^ 2", "3"], ["φ ^ 2 − φ", "1"], ["sin τ", "0"], ["cos τ", "1"], ["sin ( 100 × π )", "0"],
+			["√ 8 − 2 × √ 2", "0"], ["log 1000", "3"], ["ln ( e ^ 2 )", "2"], ["e ^ ( i × π ÷ 2 )", "i"],
+			# fraction powers
+			["4 ^ ( 1 ÷ 2 )", "2"], ["8 ^ ( 1 ÷ 3 )", "2"], ["27 ^ ( 2 ÷ 3 )", "9"], ["1/4 ^ 0.5", "1/2"],
+			["( 4 ÷ 9 ) ^ ( -1 ÷ 2 )", "3/2"], ["-4 ^ 1/2", "2i"], ["√ -4", "2i"], ["-4 ^ 3/2", "-8i"],
+			["-4 ^ 1/4", "1+i"], ["2 ^ -1", "1/2"], ["0 ^ 0", "1"], ["0 ^ 1/2", "0"],
+			# precedence, percent, factorial, size
+			["2 ^ 3 ^ 2", "512"], ["( − 2 ) ^ 2", "4"], ["6 ÷ 2 ( 1 + 2 )", "9"], ["200 × 10 %", "20"],
+			["0 !", "1"], ["abs 3+4i", "5"], ["abs -3/4", "3/4"]]:
+		_eq(Array(str(pair[0]).split(" ")), pair[1])
+
+	for pair in [
+			["0 ^ -1", "can't divide by 0"], ["0 ^ -1/2", "can't divide by 0"], ["0 ^ i", "0 to that power has no answer"],
+			["1 ÷ sin π", "can't divide by 0"], ["tan ( π ÷ 2 )", "tan has no answer there"],
+			["tan ( 101 × π ÷ 2 )", "tan has no answer there"], ["log 0", "log of 0 has no answer"],
+			["ln 0", "ln of 0 has no answer"], ["e ^ -1000", "that number is too small"],
+			["10 ^ -200 × 10 ^ -200", "that number is too small"], ["-1 !", "! only works on whole numbers like 0, 1, 2"],
+			["1/2 !", "! only works on whole numbers like 0, 1, 2"], ["( 2 ) -3", "put an operator before -3"],
+			["π -3", "put an operator before -3"]]:
+		_err(Array(str(pair[0]).split(" ")), pair[1])
+
+	# not whole or simple: these must stay ≈, and show the right value
+	for pair in [["e ^ -30", "≈9.35762e-14"], ["sin ( 10 ^ -10 )", "≈1e-10"], ["π + i ÷ 10 ^ 10", "≈3.14159+1e-10i"],
+			["√ 1000000000000000001", "≈1e+09"], ["ln -1", "≈3.14159i"], ["i ^ i", "≈0.20788"],
+			["( -8 ) ^ ( 1 ÷ 3 )", "≈1+1.73205i"], ["1 ÷ 2 π", "≈1.5708"], ["abs 1+i", "≈1.41421"], ["τ", "≈6.28319"]]:
+		var shown := Maths.display(Maths.eval_row(Array(str(pair[0]).split(" "))).get("text", ""))
+		# 1e9 can be written either way by the 6-figure formatter
+		_check(shown == pair[1] or (pair[1] == "≈1e+09" and shown.begins_with("≈1")), "%s shows %s (got %s)" % [pair[0], pair[1], shown])
+	_check(Maths.merge("√", "×", "2").get("ok", false) == false, "an operator isn't a number")
+
+	# ≈ numbers keep every digit when stored, so merging them back is still right
+	var root3: String = Maths.eval_row(["√", "3"]).text
+	_eq([root3, "^", "2"], "3")
+	var sixth: String = Maths.eval_row(["π", "÷", "6"]).text
+	_eq(["sin", sixth], "1/2")
+	_check(Maths.display("-0") == "0" and Maths.display("−0.0") == "0", "−0 shows as 0")
+
+	# split then merge gives the number back, for every op
+	var broken: Array = []
+	for n in range(-30, 101):
+		for text in [str(n), str(n) + "/7"]:
+			for op in ["+", "−", "×", "÷", "^", "√"]:
+				var parts := Maths.split(text, op)
+				if parts.ok and Maths.eval_row(parts.tokens).get("text") != Maths.eval_row([text]).text:
+					broken.append([text, op])
+	_check(broken.is_empty(), "split round trips (broken: %s)" % str(broken))
+
+	# constants and one-number operations
+	for name in Maths.CONSTANT_NAMES:
+		var symbol: String = Maths.CONSTANT_NAMES[name]
+		_check(Maths.is_number(symbol), "%s is a number" % symbol)
+		_check(Maths.OPERATORS.any(func(o): return o.id == symbol), "%s is in OPERATORS" % symbol)
+	for op in ["√", "abs", "sin", "cos", "tan", "log", "ln", "!", "%"]:
+		_check(Maths.is_unary(op), "%s is unary" % op)
+	for op in ["+", "−", "×", "÷", "^", "=", "(", ")", "π", "e", "τ", "φ", "i"]:
+		_check(not Maths.is_unary(op), "%s is not unary" % op)
+	_check(Maths.apply_unary("abs", "-3/4") == {"ok": true, "text": "3/4"}, "apply abs")
+	_check(Maths.apply_unary("!", "5") == {"ok": true, "text": "120"}, "apply !")
+	_check(Maths.apply_unary("%", "50").get("text") == "1/2", "apply %")
+	_check(Maths.apply_unary("√", "-4").get("text") == "2i", "apply √")
+	for bad in [["!", "-1"], ["+", "1"], ["π", "1"], ["√", "×"], ["ln", "0"]]:
+		var r := Maths.apply_unary(bad[0], bad[1])
+		_check(not r.ok and r.has("error"), "apply %s %s fails (got %s)" % [bad[0], bad[1], r])
 
 func _check(ok: bool, msg: String) -> void:
 	if ok:
