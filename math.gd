@@ -96,9 +96,10 @@ static func is_number(token: String) -> bool:
 	var p = _parse_number(s)
 	return p.get("ok", false)
 
-static func display(text: String) -> String:
+## decimals shows exact fractions as decimals. The stored text stays exact.
+static func display(text: String, decimals: bool = false) -> String:
 	if not text.begins_with("≈"):
-		return text
+		return _display_decimal(text) if decimals else text
 	var p = _parse_number(text)
 	if not p.get("ok", false):
 		return text
@@ -118,6 +119,32 @@ static func display(text: String) -> String:
 		return ("≈-" if im_f < 0.0 else "≈") + im_str + "i"
 	var sign_str = "+" if im_f > 0.0 else "-"
 	return "≈" + re_str + sign_str + im_part
+
+static func _display_decimal(text: String) -> String:
+	var p = _parse_number(text)
+	if not p.get("ok", false) or p.approx or (p.re_d == 1 and p.im_d == 1):
+		return text
+	var re := _decimal(p.re_n, p.re_d)
+	if p.im_n == 0:
+		return ("≈" if re.approx else "") + re.text
+	var im := _decimal(p.im_n, p.im_d)
+	var im_str: String = {"1": "", "-1": "-"}.get(im.text, im.text) + "i"
+	if p.re_n == 0:
+		return ("≈" if im.approx else "") + im_str
+	var plus := "" if p.im_n < 0 else "+"
+	return ("≈" if re.approx or im.approx else "") + re.text + plus + im_str
+
+## n/d written out in full if it ends within 10 places, else 6 significant figures.
+static func _decimal(n: int, d: int) -> Dictionary:
+	var scale := 1
+	for places in range(11):
+		if scale % d == 0:
+			var out := str(absi(n) / d)
+			if places > 0:
+				out += "." + str((absi(n) % d) * (scale / d)).lpad(places, "0")
+			return {"text": ("-" if n < 0 else "") + out, "approx": false}
+		scale *= 10
+	return {"text": _format_sig_figs(float(n) / float(d), 6), "approx": true}
 
 static func merge(a: String, op: String, b: String) -> Dictionary:
 	return eval_row([a, op, b])
@@ -260,6 +287,10 @@ static func eval_row(tokens: Array) -> Dictionary:
 		if with_mul.size() > 0:
 			var prev: String = with_mul[-1]
 			if _can_precede_mul(prev) and _can_follow_mul(tok):
+				if _is_bare_number(tok):
+					var left := _bare_left(with_mul)
+					if not left.is_empty():
+						return _fail("put an operator between %s and %s" % [left, tok])
 				with_mul.append("×")
 		with_mul.append(tok)
 
@@ -362,6 +393,27 @@ static func _can_precede_mul(tok: String) -> bool:
 
 static func _can_follow_mul(tok: String) -> bool:
 	return tok == "(" or tok in FUNCTIONS or is_number(tok)
+
+static func _is_bare_number(tok: String) -> bool:
+	return is_number(tok) and not tok in ["π", "e", "i"]
+
+## The operand ending `before` if it's a plain number (with any ! or % on it).
+## "" if it's a constant, a bracket group or a function call: those may multiply
+## the next number without a ×.
+static func _bare_left(before: Array) -> String:
+	var at := before.size() - 1
+	var suffix := ""
+	while at >= 0 and before[at] in ["!", "%"]:
+		suffix = before[at] + suffix
+		at -= 1
+	if at < 0 or not _is_bare_number(before[at]):
+		return ""
+	var head := at - 1
+	while head >= 0 and before[head] in ["-", "−", "+"]:
+		head -= 1
+	if head >= 0 and before[head] in FUNCTIONS:
+		return ""
+	return before[at] + suffix
 
 static func _is_binary_op(tok: String) -> bool:
 	return tok in ["+", "−", "×", "÷", "^"]

@@ -193,6 +193,33 @@ func _init() -> void:
 	_err(["1", "÷", "(", "10", "^", "999", ")"], "that number is too big")
 	_err(["cat"], "I don't know what cat means")
 
+	# implicit multiply needs a constant, brackets or a function on one side
+	_err(["2", "3"], "put an operator between 2 and 3")
+	_err(["2", "-3"], "put an operator between 2 and -3")
+	_err(["1/2", "4", "="], "put an operator between 1/2 and 4")
+	_err(["1", "+", "2", "3"], "put an operator between 2 and 3")
+	_err(["5", "!", "3"], "put an operator between 5! and 3")
+	_eq(["2", "(", "3", ")"], "6")
+	_eq(["(", "1", ")", "(", "2", ")"], "2")
+	_eq(["(", "2", ")", "3"], "6")
+	_eq(["i", "2"], "2i")
+	_eq(["2", "i"], "2i")
+	_eq(["2", "√", "9"], "6")
+	_eq(["√", "9", "2"], "6")
+	_eq(["2", "-", "3"], "-1")
+	for row in [["2", "π"], ["π", "2"], ["2", "e"], ["2", "sin", "π"]]:
+		var im_r = Maths.eval_row(row)
+		_check(im_r.get("ok", false), "%s multiplies (got %s)" % [" ".join(row), str(im_r)])
+
+	# fractions as decimals only changes what is shown
+	for pair in [["1/2", "0.5"], ["-3/4", "-0.75"], ["1/3", "≈0.333333"], ["-2/3", "≈-0.666667"],
+			["201/100", "2.01"], ["1/1024", "0.0009765625"], ["7", "7"], ["2+3i", "2+3i"],
+			["1/2+i", "0.5+i"], ["1/2-1/4i", "0.5-0.25i"], ["-1/2i", "-0.5i"], ["1+1/3i", "≈1+0.333333i"],
+			["≈1.5", "≈1.5"], ["π", "π"], ["e", "e"], ["÷", "÷"], ["sin", "sin"], ["=", "="], ["(", "("]]:
+		var shown := Maths.display(pair[0], true)
+		_check(shown == pair[1], "decimals: %s shows %s (got %s)" % [pair[0], pair[1], shown])
+	_check(Maths.display("1/2") == "1/2", "fractions stay fractions by default")
+
 	if _fails == 0:
 		print("all good")
 		quit(0)
