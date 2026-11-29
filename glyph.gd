@@ -4,6 +4,19 @@ extends Node2D
 
 const Maths := preload("res://math.gd")
 
+## MSDF copies for the text the camera zooms. Menus and halos keep the imported fonts.
+static var msdf_regular := _msdf(preload("res://fonts/LiberationSerif-Regular.ttf"))
+static var msdf_bold := _msdf(preload("res://fonts/LiberationSerif-Bold.ttf"))
+
+static func _msdf(font: FontFile) -> FontFile:
+	var copy: FontFile = font.duplicate()
+	copy.multichannel_signed_distance_field = true
+	copy.msdf_pixel_range = 64  # at least twice the widest outline drawn with it (the cursor's 12)
+	copy.msdf_size = 128
+	# Godot 4.7.2 draws MSDF shapes 16/15 too big (advances are right). Shrink them to fit the halo.
+	copy.set_transform(0, Transform2D().scaled(Vector2.ONE * 15.0 / 16.0))
+	return copy
+
 @export var text: String = "1":
 	set(val):
 		text = val
@@ -26,9 +39,11 @@ var _settings_node: Node = null
 
 @onready var visual: Node2D = $Visual
 @onready var label: Label = $Visual/Label
+@onready var halo: Label = $Visual/Halo  # soft glow behind the label, on the normal font
 
 func _ready() -> void:
 	_phase_offset = randf() * 10.0
+	label.add_theme_font_override("font", msdf_regular)
 	if is_inside_tree():
 		_settings_node = get_node_or_null("/root/Settings")
 		if _settings_node != null and _settings_node.has_signal("changed"):
@@ -134,6 +149,7 @@ func _update_display() -> void:
 		return
 	var decimals: bool = is_instance_valid(_settings_node) and bool(_settings_node.get_value("show_decimals", false))
 	label.text = Maths.display(text, decimals)
+	halo.text = label.text
 	_update_glyph_size()
 
 func _update_glyph_size() -> void:
@@ -144,6 +160,7 @@ func _update_glyph_size() -> void:
 		sz = float(_settings_node.get_value("glyph_size", 1.0))
 	var font_sz: int = int(52.0 * sz)
 	label.add_theme_font_size_override("font_size", font_sz)
+	halo.add_theme_font_size_override("font_size", font_sz)
 	radius = clampf(36.0 * sz, 24.0, 72.0)
 
 func _update_settings() -> void:

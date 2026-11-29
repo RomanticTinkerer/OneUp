@@ -4,6 +4,7 @@ extends Node2D
 
 const Maths := preload("res://math.gd")
 const GLYPH_SCENE := preload("res://glyph.tscn")
+const Glyph := preload("res://glyph.gd")
 const BOLD := preload("res://fonts/LiberationSerif-Bold.ttf")
 const BUMP_MIN_SPEED: float = 1200.0
 ## Size next to a glyph. Small enough to read as a cursor.
@@ -32,8 +33,9 @@ func _ready() -> void:
 	sign_label = _sign.get_node("Label")
 	# A dark rim instead of the glyph's white one, so the sign stands out over a white digit.
 	sign_label.add_theme_color_override("font_outline_color", Color(0.03, 0.03, 0.06, 0.95))
-	sign_label.add_theme_constant_override("outline_size", 10)
-	sign_label.add_theme_font_override("font", BOLD)  # gives back the weight the white rim added
+	sign_label.add_theme_constant_override("outline_size", 12)
+	sign_label.add_theme_font_override("font", Glyph.msdf_bold)  # gives back the weight the white rim added
+	_sign.get_node("Halo").add_theme_font_override("font", BOLD)
 	add_child(_sign)
 	if is_inside_tree():
 		_settings_node = get_node_or_null("/root/Settings")
@@ -55,6 +57,7 @@ func set_op(op: String) -> void:
 			text = o.label
 	if sign_label.text != text:
 		sign_label.text = text
+		_sign.get_node("Halo").text = text
 		_bounce(Vector2(0.6, 0.6))
 
 ## Starts the sign off stretched by `from` and springs it back to rest.
