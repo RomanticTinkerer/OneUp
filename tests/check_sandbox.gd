@@ -417,6 +417,61 @@ func _run() -> void:
 	_check(_at(Vector2(-300, 200)) == "+" and _main._undo.size() == steps + 1, "a plain click still places the operator",
 		_dump())
 
+	print("20. open entry: click a number to apply the operator")
+	save.set("current", {})
+	_main.camera.position = Vector2.ZERO
+	await _reset()
+	await _type("3", Vector2.ZERO)
+	_main._undo.clear()
+	await _scroll_to("+")
+	await _open_entry("5")
+	await _move(Vector2.ZERO)
+	await _frames(40)
+	var preview: Label = _main.get_node("HUD/MergePreview")
+	var hint: Label = _main.get_node("HUD/HintLabel")
+	cue = _main.get_node("HUD/CueLabel")
+	_check(preview.text == "3 + 5 = 8" and cue.text == _main.CUE_ENTRY, "hover shows the preview and the entry cue",
+		"'%s' '%s'" % [preview.text, cue.text])
+	await _press(Vector2.ZERO)
+	await _release(Vector2.ZERO)
+	_check(_texts() == ["8"] and _at(Vector2.ZERO) == "8" and not _main.entry_open and _main._undo.size() == 1
+			and preview.text == "", "click turns 3 into 8 and closes the entry, one step", _dump())
+	await _undo()
+	_check(_texts() == ["3"] and _at(Vector2.ZERO) == "3", "ctrl+Z brings the 3 back", _dump())
+	await _open_entry("5")
+	await _double_click(Vector2.ZERO)
+	_check(_texts() == ["8"], "a double-click applies once and copies nothing", _dump())
+	await _undo()
+	steps = _main._undo.size()
+	for case in [["÷", "0", "divide by 0"], ["=", "5", "can't join"], ["sin", "5", "can't join"], ["+", "-", "Invalid number"],
+			["+", "", "type a number"]]:
+		await _scroll_to(case[0])
+		await _open_entry(case[1])
+		hint.text = ""
+		await _double_click(Vector2.ZERO)
+		_check(_texts() == ["3"] and _at(Vector2.ZERO) == "3" and _main.entry_open and _main.typing_buffer == case[1]
+				and case[2] in hint.text and preview.text == "" and _main._undo.size() == steps,
+			"%s '%s': hint, 3 unchanged, entry open" % [case[0], case[1]], "'%s' %s" % [hint.text, _dump()])
+		await _key(KEY_ESCAPE)
+	save.set("current", {"age": 4})
+	await _scroll_to("+")
+	await _open_entry("18")
+	await _press(Vector2.ZERO)
+	await _release(Vector2.ZERO)
+	_check(_texts() == ["3"] and _main.entry_open and "up to 20" in hint.text, "result past the age limit is refused",
+		"'%s' %s" % [hint.text, _dump()])
+	await _key(KEY_ESCAPE)
+	save.set("current", {})
+	await _open_entry("7")
+	await _drag(Vector2(-300, 200), Vector2(-200, 200))
+	_check(_texts() == ["3"] and _main.entry_open and _main.camera.position != Vector2.ZERO,
+		"dragging empty space pans, entry stays open", "%s %s" % [_main.camera.position, _dump()])
+	await _double_click(Vector2(200, 100))
+	_check(_texts() == ["3", "7"] and _at(Vector2(200, 100)) == "7" and not _main.entry_open,
+		"clicking empty space adds the typed number there", _dump())
+	await _undo()
+	_check(_texts() == ["3"], "ctrl+Z removes it in one step", _dump())
+
 	print("all good" if _fails == 0 else "check_sandbox: %d failed" % _fails)
 	quit(1 if _fails > 0 else 0)
 
@@ -584,6 +639,11 @@ func _key(code: Key, unicode := 0, ctrl := false, shift := false) -> void:
 		e.pressed = pressed
 		_send(e)
 	await process_frame
+
+func _open_entry(number: String) -> void:
+	await _key(KEY_E, "e".unicode_at(0))
+	for ch in number:
+		await _key(OS.find_keycode_from_string(ch), ch.unicode_at(0))
 
 func _type(number: String, at: Vector2) -> void:
 	await _move(at)

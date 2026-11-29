@@ -39,7 +39,8 @@ Each canvas saves itself every 60 seconds and whenever you pause or quit. On Lin
 | Double-click a number | copy it |
 | Scroll wheel | pick an operator |
 | Click empty space | place the operator |
-| E, or just start typing a number | open the number entry at the cursor (Enter adds, Esc cancels) |
+| E, or just start typing a number | open the number entry at the cursor (Enter or a click on empty space adds, Esc cancels) |
+| Type a number, then click a number | apply the current operator to it |
 | Ctrl + Z | undo |
 | Ctrl + Shift + Z, or Ctrl + Y | redo |
 | Right click or Delete | remove |

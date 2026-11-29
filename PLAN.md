@@ -58,7 +58,8 @@ The age and the switched-on operators live in the save, not globally. So two sib
 | Double-click a number | copy it, just below and to the right |
 | Scroll wheel | cycle the current operator (only switched-on ones). The cursor turns into that sign |
 | Left click empty space | drop the current operator there |
-| E, or just start typing | open the number entry at the cursor (`-`, `.` and `/` allowed). Enter spawns it there, Backspace edits, Esc cancels. If the age group has a biggest number, anything past it shakes with a hint |
+| E, or just start typing | open the number entry at the cursor (`-`, `.` and `/` allowed). Enter spawns it there (a click on empty space spawns it at the click), Backspace edits, Esc cancels. If the age group has a biggest number, anything past it shakes with a hint |
+| Type a number, then click a number | apply the current operator to it |
 | Ctrl + Z | undo the last canvas change (up to 100, not saved to disk, the camera isn't included) |
 | Ctrl + Shift + Z, or Ctrl + Y | redo |
 | Right click a glyph, or Delete | remove it |

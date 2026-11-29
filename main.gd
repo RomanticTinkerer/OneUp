@@ -16,7 +16,7 @@ const CUE_IDLE := "scroll: sign · click: place · drag: pan · E: number · ctr
 const CUE_HOVER := "drag: move · shift+drag: split · ctrl+drag: copy · double-click: copy · right-click: remove"
 const CUE_DRAG := "drop on a number to merge · drop by a row to join"
 const CUE_DRAG_SIGN := "drop by a row to join"
-const CUE_ENTRY := "enter: add · esc: cancel"
+const CUE_ENTRY := "enter: add · click a number: apply · esc: cancel"
 
 @onready var background_material: ShaderMaterial = $BackgroundLayer/VoidBackground.material
 @onready var camera: Camera2D = $Camera2D
@@ -40,6 +40,8 @@ var pan_start_cam_pos: Vector2 = Vector2.ZERO
 
 var entry_open: bool = false
 var typing_buffer: String = ""
+## The last left click went to the entry, so a second one right after isn't a double-click copy.
+var _entry_took_click: bool = false
 ## Glyph lists from before each change. Memory only, never saved.
 var _undo: Array = []
 var _redo: Array = []
@@ -137,6 +139,16 @@ func _update_hover() -> void:
 			hovered_glyph.is_hovered = true
 
 func _update_merge_preview() -> void:
+	# With the entry open, hovering a number shows what clicking it would make.
+	if entry_open and dragged_glyph == null and is_instance_valid(hovered_glyph) \
+			and Maths.is_number(hovered_glyph.text):
+		var applied := _apply_result(hovered_glyph.text)
+		if applied.ok:
+			hud.show_merge_preview("%s %s %s = %s" % [hovered_glyph.text, get_current_op(), typing_buffer, applied.text])
+		else:
+			hud.clear_merge_preview()
+		return
+	
 	if dragged_glyph == null or not Maths.is_number(dragged_glyph.text):
 		hud.clear_merge_preview()
 		return
@@ -194,7 +206,7 @@ func _handle_typing_key(event: InputEventKey) -> bool:
 		elif event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
 			# Not mid-drag: it would end up in the wrong order in the undo stack.
 			if dragged_glyph == null:
-				_submit_typing()
+				_submit_typing(get_global_mouse_position())
 		elif typed != "":
 			_set_entry(typing_buffer + typed)
 		return true
@@ -238,7 +250,8 @@ func _close_entry() -> void:
 	typing_buffer = ""
 	hud.set_entry(false)
 
-func _submit_typing() -> void:
+## Adds the typed number at `at`: Enter, or a click on empty space.
+func _submit_typing(at: Vector2) -> void:
 	var val: String = typing_buffer
 	if val.is_empty():
 		_close_entry()
@@ -247,18 +260,53 @@ func _submit_typing() -> void:
 		_close_entry()
 		hud.show_hint("Invalid number: " + val, true)
 		return
-	var limit: int = Maths.group_for_age(_save_age()).max_number
-	var parts := val.split("/")
-	var magnitude: float = absf(parts[0].to_float() / (parts[1].to_float() if parts.size() > 1 else 1.0))
-	if limit > 0 and magnitude > limit:
+	if _over_limit(val):
 		# Stays open so it can be fixed with Backspace.
 		hud.shake_entry()
-		hud.show_hint("numbers go up to %d here" % limit, true)
+		hud.show_hint(_limit_hint(), true)
 		return
 	_close_entry()
 	var before := _glyph_list()
-	spawn_glyph(val, get_global_mouse_position())
+	spawn_glyph(val, at)
 	_record(before)
+
+## True if the number is past the age group's biggest one (0 means no limit).
+func _over_limit(number: String) -> bool:
+	var limit: int = Maths.group_for_age(_save_age()).max_number
+	var parts := number.trim_prefix("≈").split("/")
+	var magnitude: float = absf(parts[0].to_float() / (parts[1].to_float() if parts.size() > 1 else 1.0))
+	return limit > 0 and magnitude > limit
+
+func _limit_hint() -> String:
+	return "numbers go up to %d here" % Maths.group_for_age(_save_age()).max_number
+
+## What clicking this number makes while the entry is open: {ok, text} or {ok, error}.
+func _apply_result(number: String) -> Dictionary:
+	var op := get_current_op()
+	if not Maths.is_number(typing_buffer):
+		return {"ok": false, "error": "type a number first" if typing_buffer.is_empty() else "Invalid number: " + typing_buffer}
+	# merge() would read "3 sin 5" as 3 × sin 5, so only two-number operators get through.
+	if not Maths._is_binary_op(op):
+		return {"ok": false, "error": "%s can't join two numbers" % Maths._label(op)}
+	var res: Dictionary = Maths.merge(number, op, typing_buffer)
+	if _over_limit(typing_buffer) or (res.ok and _over_limit(res.text)):
+		return {"ok": false, "error": _limit_hint()}
+	return res
+
+## A clicked number takes the current operator and the typed number: 3, +, 5 gives 8.
+func _apply_entry(target: Node2D) -> void:
+	_entry_took_click = true
+	var res := _apply_result(target.text)
+	if not res.ok:
+		# Stays open so it can be fixed.
+		target.shake()
+		hud.show_hint(str(res.error), true)
+		return
+	_close_entry()
+	hud.clear_merge_preview()
+	target.text = str(res.text)
+	target.squash(0.13)
+	_record(_drag_before)
 
 func _delete_hovered() -> void:
 	var before := _glyph_list()
@@ -352,25 +400,33 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 					# Ctrl + drag copies
 					var copy_g: Node2D = spawn_glyph(clicked_glyph.text, clicked_glyph.global_position)
 					_start_drag(copy_g)
-				elif event.double_click and Maths.is_number(clicked_glyph.text):
+				elif event.double_click and Maths.is_number(clicked_glyph.text) \
+						and not entry_open and not _entry_took_click:
 					_duplicate(clicked_glyph)
 				else:
 					_plain_grab = true
 					_start_drag(clicked_glyph)
 			else:
 				dragged_glyph = null
+			_entry_took_click = false
 		else:
 			var is_click: bool = event.position.distance_to(drag_start_mouse_pos) < CLICK_SLOP
 			if dragged_glyph != null:
 				if is_click and _plain_grab:
 					# Just a click (maybe the first of a double-click): put it back, drop nothing.
-					dragged_glyph.global_position = drag_start_glyph_pos
+					var clicked: Node2D = dragged_glyph
+					clicked.global_position = drag_start_glyph_pos
 					_end_drag()
+					if entry_open and Maths.is_number(clicked.text):
+						_apply_entry(clicked)
 				else:
 					_finish_drag()
 			elif click_on_empty:
-				# Click on empty space drops current operator
-				if is_click:
+				# Click on empty space adds the typed number if the entry is open, else the operator
+				if is_click and entry_open:
+					_entry_took_click = true
+					_submit_typing(get_global_mouse_position())
+				elif is_click:
 					var before := _glyph_list()
 					var dropped: Node2D = spawn_glyph(get_current_op(), get_global_mouse_position())
 					if dropped.text == "=":
