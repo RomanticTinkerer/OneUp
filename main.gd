@@ -54,6 +54,7 @@ func _ready() -> void:
 		_init_default_canvas()
 	else:
 		_load_canvas(save_data)
+	_ensure_number()
 	
 	_refresh_operator_wheel()
 
@@ -264,6 +265,7 @@ func _delete_hovered() -> void:
 
 ## Call after a change with the glyph list from before it. Does nothing if nothing changed.
 func _record(before: Array) -> void:
+	_ensure_number()  # first, so the new 1 is part of this change's undo step
 	if _same_glyphs(before, _glyph_list()):
 		return
 	_undo.append(before)
@@ -289,6 +291,12 @@ func _step_history(from: Array, to: Array) -> void:
 		g.queue_free()
 	hovered_glyph = null
 	_spawn_list(from.pop_back())
+	_ensure_number()
+
+## The canvas always has a number. If none is left anywhere, a 1 pops up mid-view.
+func _ensure_number() -> void:
+	if not _glyph_list().any(func(g): return Maths.is_number(g.text)):
+		spawn_glyph("1", camera.position)
 
 func _handle_mouse_button(event: InputEventMouseButton) -> void:
 	# Scroll wheel: operator cycling or camera zoom (with Ctrl)
@@ -620,7 +628,6 @@ func _init_default_canvas() -> void:
 		available_ops.append(str(o))
 	if not available_ops.has("="):
 		available_ops.append("=")
-	spawn_glyph("1", Vector2.ZERO)
 
 func _load_canvas(data: Dictionary) -> void:
 	for c in glyphs_container.get_children():

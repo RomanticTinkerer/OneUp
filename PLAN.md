@@ -1,6 +1,6 @@
 # One Up: plan
 
-Working title. A math toy in Godot. You stare into a dark, endless void with small dots drifting behind it. A single `1` floats in the middle. You are the mouse: you poke numbers, smash them together, pull them apart and line them up until they turn into answers.
+Working title. A math toy in Godot. You stare into a dark, endless void with small dots drifting behind it. A single `1` floats in the middle, and whenever no number is left, a new one appears mid-view. You are the mouse: you poke numbers, smash them together, pull them apart and line them up until they turn into answers.
 
 There's no plot. You interact with math and see what it does. The mood is inspired by Alan Becker's "Animation vs. Math" (dark void, glowing numbers, math as something you physically grab), but the art and names are our own and nothing is copied from the video.
 

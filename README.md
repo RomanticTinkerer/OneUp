@@ -1,6 +1,6 @@
 # One Up
 
-A math toy made in Godot. You start in a dark void with a single `1` floating in the middle and a grid of dots slowly waving behind it. From there you drag numbers around, smash them together, pull them apart and line them up until they turn into answers.
+A math toy made in Godot. You start in a dark void with a single `1` floating in the middle and a grid of dots slowly waving behind it. If you ever remove the last number, a new `1` pops up in the middle of your view. From there you drag numbers around, smash them together, pull them apart and line them up until they turn into answers.
 
 There's no story and no score. You poke at math and watch what it does. It's meant for ages 3 to 16 and up: a new canvas asks your age and switches on the math that fits. A 4 year old gets `+`, `−` and numbers up to 20, and a 15 year old also gets `i`, `e`, `sin` and `log`. You can turn any operator on or off later in the settings.
 

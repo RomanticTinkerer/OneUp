@@ -326,6 +326,53 @@ func _run() -> void:
 	_check(cue.visible and cue.mouse_filter == Control.MOUSE_FILTER_IGNORE, "back after resume, never blocks clicks",
 		str(cue.visible))
 
+	print("17. there is always a number")
+	await _reset()
+	_main._undo.clear()
+	_main._redo.clear()
+	_main.camera.position = Vector2(500, 300)  # so "middle of the view" isn't the origin
+	await _frames(2)
+	var mid: Vector2 = _main.camera.position
+	var away := mid + Vector2(250, 150)
+	await _type("5", away)
+	await _right_click(away)
+	_check(_texts() == ["1"] and _at(mid) == "1", "removing the only number leaves one '1' mid-view", _dump())
+	await _undo()
+	_check(_texts() == ["5"] and _at(away) == "5", "ctrl+Z brings the '5' back, auto '1' gone", _dump())
+	await _undo(true)
+	_check(_texts() == ["1"] and _at(mid) == "1", "redo gives the single '1' again", _dump())
+	steps = _main._undo.size()
+	await _right_click(mid)
+	_check(_texts() == ["1"] and _at(mid) == "1" and _main._undo.size() == steps,
+		"removing the mid-view '1' respawns it, no empty undo step", "%d steps, %s" % [_main._undo.size(), _dump()])
+	await _move(mid)
+	await _key(KEY_DELETE)
+	await _frames(2)
+	_check(_texts() == ["1"], "Delete key too", _dump())
+	await _undo()
+	await _undo()  # back to the empty canvas _reset left, which was never a real step
+	_check(_texts() == ["1"] and _main._undo.is_empty(), "undo to a state with no numbers gives one '1', then ends",
+		"%d steps, %s" % [_main._undo.size(), _dump()])
+	await _undo()
+	_check(_texts() == ["1"], "more ctrl+Z piles up nothing", _dump())
+	await _scroll_to("+")
+	await _press(away)
+	await _release(away)
+	_main.camera.position = Vector2(5000, 5000)
+	await _frames(2)
+	await _press(Vector2(5000, 5000))
+	await _release(Vector2(5000, 5000))
+	_check(_texts() == ["+", "+", "1"], "off-screen numbers count, no extra '1'", _dump())
+	for case in [[], [{"text": "+", "x": 0.0, "y": 0.0}]]:
+		_main.free()
+		save.set("current", {"camera": {"x": -400.0, "y": 200.0, "zoom": 2.0}, "glyphs": case})
+		_main = load("res://main.tscn").instantiate()
+		root.add_child(_main)
+		await _frames(3)
+		_check(_texts().count("1") == 1 and _texts().size() == case.size() + 1 and _at(Vector2(-400, 200)) == "1"
+				and _main._undo.is_empty(),
+			"loading %s adds one '1' mid-view, no undo step" % ("operators only" if case else "an empty canvas"), _dump())
+
 	print("all good" if _fails == 0 else "check_sandbox: %d failed" % _fails)
 	quit(1 if _fails > 0 else 0)
 
@@ -374,6 +421,10 @@ func _pos_of(text: String) -> Vector2:
 
 func _dump() -> String:
 	return ", ".join(_glyphs().map(func(g): return "%s@%s" % [g.text, Vector2i(g.global_position.round())]))
+
+func _right_click(pos: Vector2) -> void:
+	await _press(pos, MOUSE_BUTTON_RIGHT)
+	await _release(pos, MOUSE_BUTTON_RIGHT)
 
 func _reset() -> void:
 	for g in _glyphs():
