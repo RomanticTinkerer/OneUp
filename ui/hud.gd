@@ -1,5 +1,6 @@
 extends CanvasLayer
-## HUD overlay for current operator, typing preview, merge preview, hints, and pause menu.
+## HUD overlay for typing preview, merge preview, hints, and pause menu.
+## It shows the operator only next to the system cursor. Otherwise the drawn cursor is the sign.
 
 signal resume_requested
 signal settings_requested
@@ -38,6 +39,7 @@ func _process(_delta: float) -> void:
 	var mpos := get_viewport().get_mouse_position()
 	wheel_indicator.position = mpos + Vector2(18, -24)
 	wheel_indicator.visible = not pause_menu.visible
+	op_label.visible = _uses_system_cursor()
 	if pause_menu.visible:
 		# The drawn cursor sits under the menus. Set every frame because cursor.gd
 		# hides the pointer again whenever a cursor setting changes.
@@ -79,9 +81,11 @@ func set_pause_menu_visible(is_vis: bool) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		resume_btn.grab_focus()
 	else:
-		var settings_node: Node = get_node_or_null("/root/Settings")
-		var system: bool = settings_node != null and bool(settings_node.get_value("system_cursor"))
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if system else Input.MOUSE_MODE_HIDDEN
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _uses_system_cursor() else Input.MOUSE_MODE_HIDDEN
+
+func _uses_system_cursor() -> bool:
+	var settings_node: Node = get_node_or_null("/root/Settings")
+	return settings_node != null and bool(settings_node.get_value("system_cursor"))
 
 func is_pause_menu_open() -> bool:
 	return pause_menu.visible

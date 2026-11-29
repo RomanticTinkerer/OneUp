@@ -487,15 +487,16 @@ func _cycle_operator(dir: int) -> void:
 	if available_ops.is_empty():
 		return
 	current_op_index = (current_op_index + dir + available_ops.size()) % available_ops.size()
-	_update_hud_operator()
+	_show_current_op()
 
 func get_current_op() -> String:
 	if available_ops.is_empty():
 		return "+"
 	return available_ops[current_op_index]
 
-func _update_hud_operator() -> void:
+func _show_current_op() -> void:
 	hud.set_current_op(get_current_op())
+	cursor.set_op(get_current_op())
 
 func _refresh_operator_wheel() -> void:
 	var ops: Array = []
@@ -512,7 +513,7 @@ func _refresh_operator_wheel() -> void:
 	if not available_ops.has("="):
 		available_ops.append("=")
 	current_op_index = clampi(current_op_index, 0, available_ops.size() - 1)
-	_update_hud_operator()
+	_show_current_op()
 
 func _on_ops_changed() -> void:
 	_refresh_operator_wheel()

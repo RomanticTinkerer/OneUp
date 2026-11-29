@@ -43,7 +43,7 @@ The age and the switched-on operators live in the save, not globally. So two sib
 
 - **Pulse.** Every glyph breathes a little (scale and glow). Numbers from 1 to 10 pulse their own value: a `3` goes beat, beat, beat, rest. So little kids can count along. Bigger numbers just breathe slowly. Each glyph starts at a random phase so the screen doesn't throb in sync.
 - **Reacts to the cursor.** Get close and a glyph leans toward the cursor and glows brighter. Hover it and it grows a bit.
-- **Bouncy cursor.** We hide the system cursor and draw our own: a small soft dot that chases the real mouse on a spring. Swing it into a glyph without grabbing and they bump. The cursor gets knocked back a little and springs home, the glyph squashes and slides away, slowing to a stop. Fast swings hit harder.
+- **Bouncy cursor.** We hide the system cursor and draw our own: the current operator sign (`+`, `×`, `√`...) is the cursor. It chases the real mouse on a spring. Swing it into a glyph without grabbing and they bump. The cursor gets knocked back a little and springs home, the glyph squashes and slides away, slowing to a stop. Fast swings hit harder.
 - **Pop and shake.** New glyphs pop in. Anything that doesn't work (`÷ 0`, splitting a prime) makes the glyph shake its head with a short hint.
 - **Reduce motion** in settings turns off pulse, lean and bounce. **Use system cursor** brings the normal pointer back. These stay for accessibility.
 
@@ -55,7 +55,7 @@ The age and the switched-on operators live in the save, not globally. So two sib
 | Drop a number onto another number | merge them (see below) |
 | Shift + drag a number | pull it apart into a form (see below) |
 | Ctrl + drag | copy it |
-| Scroll wheel | cycle the current operator (only switched-on ones). Shown by the cursor |
+| Scroll wheel | cycle the current operator (only switched-on ones). The cursor turns into that sign |
 | Left click empty space | drop the current operator there |
 | Type digits, then Enter | spawn that number under the cursor (`-`, `.` and `/` allowed) |
 | Right click a glyph, or Delete | remove it |

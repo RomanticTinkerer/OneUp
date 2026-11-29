@@ -2,6 +2,8 @@ extends SceneTree
 ## Headless interaction test: drives main.tscn with real input events.
 ## godot --headless --path . --script res://tests/check_sandbox.gd
 
+const Maths := preload("res://math.gd")
+
 var _main: Node2D
 var _cursor: Node2D
 var _mouse := Vector2.ZERO  # viewport coords
@@ -177,6 +179,29 @@ func _run() -> void:
 	await _release(_pos_of("2"))
 	await _drag(_pos_of("2"), _pos_of("5000"))
 	_check(_texts() == ["10000"], "and merges back through the row operator", _dump())
+
+	print("13. the cursor shows the current operator")
+	var hud_sign: Label = _main.get_node("HUD/WheelIndicator/OpLabel")
+	var seen: Array = []
+	var wrong: Array = []
+	for i in _main.available_ops.size() + 1:
+		var down: bool = i < _main.available_ops.size()  # all the way round, then one back up
+		var button := MOUSE_BUTTON_WHEEL_DOWN if down else MOUSE_BUTTON_WHEEL_UP
+		_button(Vector2.ZERO, button, true)
+		_button(Vector2.ZERO, button, false)
+		await process_frame
+		var op: String = _main.get_current_op()
+		var want: String = Maths.OPERATORS.filter(func(o): return o.id == op)[0].label
+		seen.append(_cursor.sign_label.text)
+		if _cursor.sign_label.text != want:
+			wrong.append("%s shows '%s'" % [op, _cursor.sign_label.text])
+	_check(wrong.is_empty() and seen.has("|x|") and seen.has("+"), "sign follows the wheel", "%s, seen %s" % [wrong, seen])
+	_check(_cursor.visible and not hud_sign.visible, "drawn cursor: no second sign in the hud", str(hud_sign.visible))
+	settings.get("_cfg").set_value("settings", "system_cursor", true)  # not saved to disk
+	settings.emit_signal("changed", "system_cursor")
+	await _frames(2)
+	_check(not _cursor.visible and hud_sign.is_visible_in_tree() and hud_sign.text == _cursor.sign_label.text,
+		"system cursor: hud shows the sign instead", "%s %s" % [_cursor.visible, hud_sign.is_visible_in_tree()])
 
 	print("all good" if _fails == 0 else "check_sandbox: %d failed" % _fails)
 	quit(1 if _fails > 0 else 0)
