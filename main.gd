@@ -16,7 +16,10 @@ const CUE_IDLE := "scroll: sign · click: place · drag: pan · E: number · ctr
 const CUE_HOVER := "drag: move · shift+drag: split · ctrl+drag: copy · double-click: copy · right-click: remove"
 const CUE_DRAG := "drop on a number to merge · drop by a row to join"
 const CUE_DRAG_SIGN := "drop by a row to join"
-const CUE_ENTRY := "enter: add · click a number: apply · esc: cancel"
+const CUE_ENTRY := "enter: add · click a number: apply · pi, tau, phi, e: constants · esc: cancel"
+## What a typed number is made of. The entry also takes letters, for constant names.
+const NUMBER_CHARS := "0123456789-./"
+const LETTERS := "abcdefghijklmnopqrstuvwxyz"
 
 @onready var background_material: ShaderMaterial = $BackgroundLayer/VoidBackground.material
 @onready var camera: Camera2D = $Camera2D
@@ -42,6 +45,8 @@ var entry_open: bool = false
 var typing_buffer: String = ""
 ## The last left click went to the entry, so a second one right after isn't a double-click copy.
 var _entry_took_click: bool = false
+## This press is the second half of a double-click that started on the entry.
+var _after_entry_click: bool = false
 ## Glyph lists from before each change. Memory only, never saved.
 var _undo: Array = []
 var _redo: Array = []
@@ -88,9 +93,12 @@ func _update_cue() -> void:
 	if entry_open:
 		cue = CUE_ENTRY
 	elif dragged_glyph != null:
-		cue = CUE_DRAG if Maths.is_number(dragged_glyph.text) else CUE_DRAG_SIGN
+		var can_merge: bool = Maths.is_number(dragged_glyph.text) and not Maths.is_unary(get_current_op())
+		cue = CUE_DRAG if can_merge else CUE_DRAG_SIGN
 	elif is_instance_valid(hovered_glyph) and Maths.is_number(hovered_glyph.text):
 		cue = CUE_HOVER
+		if Maths.is_unary(get_current_op()):
+			cue = "click: apply " + Maths._label(get_current_op())
 	hud.set_cue(cue)
 
 func _handle_pan_keys(delta: float) -> void:
@@ -139,12 +147,16 @@ func _update_hover() -> void:
 			hovered_glyph.is_hovered = true
 
 func _update_merge_preview() -> void:
-	# With the entry open, hovering a number shows what clicking it would make.
-	if entry_open and dragged_glyph == null and is_instance_valid(hovered_glyph) \
+	# Hovering a number shows what clicking it would make: with the entry open,
+	# or with a one-number operator picked.
+	var op := get_current_op()
+	if (entry_open or Maths.is_unary(op)) and dragged_glyph == null and is_instance_valid(hovered_glyph) \
 			and Maths.is_number(hovered_glyph.text):
-		var applied := _apply_result(hovered_glyph.text)
+		var number: String = hovered_glyph.text
+		var applied := _apply_result(number) if entry_open else _unary_result(number)
 		if applied.ok:
-			hud.show_merge_preview("%s %s %s = %s" % [hovered_glyph.text, get_current_op(), typing_buffer, applied.text])
+			var shown := "%s %s %s" % [number, op, typing_buffer] if entry_open else _unary_text(op, number)
+			hud.show_merge_preview("%s = %s" % [shown, applied.text])
 		else:
 			hud.clear_merge_preview()
 		return
@@ -159,7 +171,7 @@ func _update_merge_preview() -> void:
 		return
 	
 	var m: Array = _resolve_merge(dragged_glyph, target)
-	var res: Dictionary = Maths.merge(m[0], m[1], m[2])
+	var res: Dictionary = _merge_result(m, _get_intermediate_glyph(dragged_glyph, target))
 	if res.get("ok", false):
 		hud.show_merge_preview("%s %s %s = %s" % [m[0], m[1], m[2], res.get("text", "")])
 	else:
@@ -195,7 +207,7 @@ func _handle_typing_key(event: InputEventKey) -> bool:
 
 	# Digits, -, . and /
 	var u: int = event.unicode
-	var typed := char(u) if u != 0 and "0123456789-./".contains(char(u)) else ""
+	var typed := char(u) if u != 0 and NUMBER_CHARS.contains(char(u)) else ""
 
 	if entry_open:
 		# The open entry takes every key, so nothing pans, zooms or deletes.
@@ -209,6 +221,8 @@ func _handle_typing_key(event: InputEventKey) -> bool:
 				_submit_typing(get_global_mouse_position())
 		elif typed != "":
 			_set_entry(typing_buffer + typed)
+		elif u != 0 and LETTERS.contains(char(u).to_lower()) and not event.is_command_or_control_pressed():
+			_set_entry(_with_symbol(typing_buffer + char(u).to_lower()))
 		return true
 
 	# E or typing a number straight away opens the entry.
@@ -245,6 +259,25 @@ func _set_entry(text: String) -> void:
 	typing_buffer = text
 	hud.set_entry(true, text)
 
+## Swaps a constant's name at the end for its symbol: "phi" becomes "φ".
+func _with_symbol(text: String) -> String:
+	for word: String in Maths.CONSTANT_NAMES:
+		if text.ends_with(word):
+			return text.trim_suffix(word) + Maths.CONSTANT_NAMES[word]
+	return text
+
+## Why the entry can't be used as it is, or "" if it can.
+func _entry_error() -> String:
+	if typing_buffer.is_empty():
+		return "type a number first"
+	if typing_buffer in Maths.CONSTANT_NAMES.values():
+		var switch := "e" if typing_buffer == "e" else "π"  # τ and φ share π's switch
+		return "" if available_ops.has(switch) else "%s isn't switched on in this preset" % switch
+	# Only a bare constant or a bare number. This also keeps out i and 1e5.
+	if not typing_buffer.lstrip(NUMBER_CHARS).is_empty():
+		return "I don't know '%s'" % typing_buffer
+	return "" if Maths.is_number(typing_buffer) else "Invalid number: " + typing_buffer
+
 func _close_entry() -> void:
 	entry_open = false
 	typing_buffer = ""
@@ -256,14 +289,17 @@ func _submit_typing(at: Vector2) -> void:
 	if val.is_empty():
 		_close_entry()
 		return
-	if not Maths.is_number(val):
+	var error := _entry_error()
+	if error.begins_with("Invalid number"):
 		_close_entry()
-		hud.show_hint("Invalid number: " + val, true)
+		hud.show_hint(error, true)
 		return
-	if _over_limit(val):
+	if error.is_empty() and _over_limit(val):
+		error = _limit_hint()
+	if not error.is_empty():
 		# Stays open so it can be fixed with Backspace.
 		hud.shake_entry()
-		hud.show_hint(_limit_hint(), true)
+		hud.show_hint(error, true)
 		return
 	_close_entry()
 	var before := _glyph_list()
@@ -283,8 +319,9 @@ func _limit_hint() -> String:
 ## What clicking this number makes while the entry is open: {ok, text} or {ok, error}.
 func _apply_result(number: String) -> Dictionary:
 	var op := get_current_op()
-	if not Maths.is_number(typing_buffer):
-		return {"ok": false, "error": "type a number first" if typing_buffer.is_empty() else "Invalid number: " + typing_buffer}
+	var error := _entry_error()
+	if not error.is_empty():
+		return {"ok": false, "error": error}
 	# merge() would read "3 sin 5" as 3 × sin 5, so only two-number operators get through.
 	if not Maths._is_binary_op(op):
 		return {"ok": false, "error": "%s can't join two numbers" % Maths._label(op)}
@@ -293,20 +330,39 @@ func _apply_result(number: String) -> Dictionary:
 		return {"ok": false, "error": _limit_hint()}
 	return res
 
+## What clicking this number makes with a one-number operator: {ok, text} or {ok, error}.
+func _unary_result(number: String) -> Dictionary:
+	var res: Dictionary = Maths.apply_unary(get_current_op(), number)
+	if res.ok and _over_limit(res.text):
+		return {"ok": false, "error": _limit_hint()}
+	return res
+
+## How a one-number operator reads on a number: |−3|, √9, 5!, sin π.
+func _unary_text(op: String, number: String) -> String:
+	var n := number.replace("-", "−")
+	if op == "abs":
+		return "|%s|" % n
+	if op == "!" or op == "%":
+		return n + op
+	return ("√%s" if op == "√" else op + " %s") % n
+
 ## A clicked number takes the current operator and the typed number: 3, +, 5 gives 8.
 func _apply_entry(target: Node2D) -> void:
 	_entry_took_click = true
-	var res := _apply_result(target.text)
+	if _apply_to(target, _apply_result(target.text)):
+		_close_entry()
+
+## Puts a click's result on the clicked number. False if there isn't one: it shakes.
+func _apply_to(target: Node2D, res: Dictionary) -> bool:
 	if not res.ok:
-		# Stays open so it can be fixed.
 		target.shake()
 		hud.show_hint(str(res.error), true)
-		return
-	_close_entry()
+		return false
 	hud.clear_merge_preview()
 	target.text = str(res.text)
 	target.squash(0.13)
 	_record(_drag_before)
+	return true
 
 func _delete_hovered() -> void:
 	var before := _glyph_list()
@@ -391,6 +447,7 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 			var clicked_glyph: Node2D = _find_glyph_at(get_global_mouse_position())
 			click_on_empty = clicked_glyph == null
 			_plain_grab = false
+			_after_entry_click = event.double_click and _entry_took_click
 			if clicked_glyph != null:
 				# One undo step per gesture, recorded when the glyph is let go.
 				_drag_before = _glyph_list()
@@ -401,7 +458,7 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 					var copy_g: Node2D = spawn_glyph(clicked_glyph.text, clicked_glyph.global_position)
 					_start_drag(copy_g)
 				elif event.double_click and Maths.is_number(clicked_glyph.text) \
-						and not entry_open and not _entry_took_click:
+						and not entry_open and not _entry_took_click and not Maths.is_unary(get_current_op()):
 					_duplicate(clicked_glyph)
 				else:
 					_plain_grab = true
@@ -419,6 +476,8 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 					_end_drag()
 					if entry_open and Maths.is_number(clicked.text):
 						_apply_entry(clicked)
+					elif Maths.is_unary(get_current_op()) and Maths.is_number(clicked.text) and not _after_entry_click:
+						_apply_to(clicked, _unary_result(clicked.text))
 				else:
 					_finish_drag()
 			elif click_on_empty:
@@ -502,10 +561,10 @@ func _drop(g: Node2D) -> void:
 	var target: Node2D = _get_merge_target(g)
 	if target != null and Maths.is_number(g.text):
 		var m: Array = _resolve_merge(g, target)
-		var res: Dictionary = Maths.merge(m[0], m[1], m[2])
+		# Look up the row operator first: the new text changes the target's width.
+		var between := _get_intermediate_glyph(g, target)
+		var res: Dictionary = _merge_result(m, between)
 		if res.get("ok", false):
-			# Look up the row operator first: the new text changes the target's width.
-			var between := _get_intermediate_glyph(g, target)
 			if between != null:
 				between.queue_free()
 			target.text = str(res.get("text", target.text))
@@ -641,6 +700,13 @@ func _resolve_merge(dragged: Node2D, target: Node2D) -> Array:
 	if drag_start_glyph_pos.x < target.global_position.x:
 		return [dragged.text, between.text, target.text]
 	return [target.text, between.text, dragged.text]
+
+## m is [a, op, b]. A one-number operator off the wheel never joins two numbers
+## (merge() would read 5 √ 3 as 5 × √3). A row's own operator still counts.
+func _merge_result(m: Array, between: Node2D) -> Dictionary:
+	if between == null and Maths.is_unary(m[1]):
+		return {"ok": false, "error": "%s works on one number: click it" % Maths._label(m[1])}
+	return Maths.merge(m[0], m[1], m[2])
 
 ## The row operator that sat between the target and where the dragged glyph started.
 func _get_intermediate_glyph(dragged: Node2D, target: Node2D) -> Node2D:

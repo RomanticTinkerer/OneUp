@@ -53,10 +53,12 @@ The preset and the switched-on operators live in the save, not globally. So two 
 | Drop a number onto another number | merge them (see below) |
 | Shift + drag a number | pull it apart into a form (see below) |
 | Ctrl + drag | copy it |
-| Double-click a number | copy it, just below and to the right |
+| Double-click a number | copy it, just below and to the right (except with a one-number operator picked) |
+| Left click a number with a one-number operator picked (`√`, `\|x\|`, `!`, `%`, `sin`, `cos`, `tan`, `log`, `ln`) | apply it to that number in one undo step. Hovering previews it. Dragging one number onto another doesn't merge them with it |
 | Scroll wheel | cycle the current operator (only switched-on ones). The cursor turns into that sign |
 | Left click empty space | drop the current operator there |
 | E, or just start typing | open the number entry at the cursor (`-`, `.` and `/` allowed). Enter spawns it there (a click on empty space spawns it at the click), Backspace edits, Esc cancels. If the preset has a biggest number, anything past it shakes with a hint |
+| Type `pi`, `tau`, `phi` or `e` in the entry | the name turns into `π`, `τ`, `φ` or `e` right away. Only a constant on its own works. `π`, `τ`, `φ` need `π` switched on, `e` needs `e` |
 | Type a number, then click a number | apply the current operator to it |
 | Ctrl + Z | undo the last canvas change (up to 100, not saved to disk, the camera isn't included) |
 | Ctrl + Shift + Z, or Ctrl + Y | redo |

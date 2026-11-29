@@ -36,10 +36,12 @@ Each canvas saves itself every 60 seconds and whenever you pause or quit. On Lin
 | Drop a number onto another | merge them with the current operator |
 | Shift + drag a number | pull it apart (`8` → `4 × 2` → `2 × 2 × 2`) |
 | Ctrl + drag | copy |
-| Double-click a number | copy it |
+| Double-click a number | copy it (except with a one-number operator picked) |
+| Click a number with a one-number operator picked (`√`, `\|x\|`, `!`, `%`, `sin`, `cos`, `tan`, `log`, `ln`) | apply it to that number (`-3` → `3` with `\|x\|`) |
 | Scroll wheel | pick an operator |
 | Click empty space | place the operator |
 | E, or just start typing a number | open the number entry at the cursor (Enter or a click on empty space adds, Esc cancels) |
+| Type `pi`, `tau`, `phi` or `e` in the entry | it turns into `π`, `τ`, `φ` or `e` as you type (`τ` and `φ` come with `π`'s switch) |
 | Type a number, then click a number | apply the current operator to it |
 | Ctrl + Z | undo |
 | Ctrl + Shift + Z, or Ctrl + Y | redo |

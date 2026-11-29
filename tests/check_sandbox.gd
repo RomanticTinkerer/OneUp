@@ -273,8 +273,9 @@ func _run() -> void:
 	await _frames(5)
 	Input.action_release("pan_left")
 	await _key(KEY_E, "e".unicode_at(0))
-	_check(_main.camera.position == cam and _main.typing_buffer == "", "no pan or reopen while open",
+	_check(_main.camera.position == cam and _main.typing_buffer == "e", "no pan while open, E types e instead of reopening",
 		"%s '%s'" % [_main.camera.position, _main.typing_buffer])
+	await _key(KEY_BACKSPACE)
 	for ch in "13":
 		await _key(OS.find_keycode_from_string(ch), ch.unicode_at(0))
 	await _key(KEY_BACKSPACE)
@@ -472,6 +473,105 @@ func _run() -> void:
 	await _undo()
 	_check(_texts() == ["3"], "ctrl+Z removes it in one step", _dump())
 
+	print("21. one-number operators work by click")
+	save.set("current", {})
+	_main.camera.position = Vector2.ZERO
+	await _reset()
+	await _type("-3", Vector2.ZERO)
+	_main._undo.clear()
+	await _scroll_to("abs")
+	await _move(Vector2.ZERO)
+	await _frames(40)
+	_check(preview.text == "|−3| = 3" and cue.text == "click: apply |x|", "hover shows the preview and the cue",
+		"'%s' '%s'" % [preview.text, cue.text])
+	await _press(Vector2.ZERO)
+	await _release(Vector2.ZERO)
+	_check(_texts() == ["3"] and _at(Vector2.ZERO) == "3" and _main._undo.size() == 1,
+		"click turns -3 into 3, one step", "%d steps, %s" % [_main._undo.size(), _dump()])
+	await _undo()
+	_check(_texts() == ["-3"] and _at(Vector2.ZERO) == "-3", "ctrl+Z brings -3 back", _dump())
+	await _double_click(Vector2.ZERO)
+	_check(_texts() == ["3"], "a double-click applies and copies nothing", _dump())
+	for case in [["√", "9", "√9 = 3", "3"], ["!", "5", "5! = 120", "120"], ["sin", "π", "sin π = 0", "0"]]:
+		await _reset()
+		await _scroll_to(case[0])
+		if case[1] == "π":
+			await _open_entry("pi")
+			await _move(Vector2(300, 150))
+			await _key(KEY_ENTER)
+			await _frames(2)
+		else:
+			await _type(case[1], Vector2(300, 150))
+		await _move(Vector2(300, 150))
+		var shown: String = preview.text
+		await _press(Vector2(300, 150))
+		await _release(Vector2(300, 150))
+		_check(shown == case[2] and _texts() == [case[3]], "%s on %s gives %s" % [case[0], case[1], case[3]],
+			"'%s' %s" % [shown, _dump()])
+	await _reset()
+	await _type("-9", Vector2.ZERO)
+	await _scroll_to("!")
+	_main._undo.clear()
+	hint.text = ""
+	await _press(Vector2.ZERO)
+	await _release(Vector2.ZERO)
+	_check(_texts() == ["-9"] and "!" in hint.text and _main._undo.is_empty(), "an error gives a hint, no step",
+		"'%s' %s" % [hint.text, _dump()])
+	await _reset()
+	await _type("3", Vector2.ZERO)
+	await _type("5", Vector2(300, 150))
+	await _scroll_to("√")
+	hint.text = ""
+	await _press(Vector2.ZERO)
+	await _move(Vector2(300, 150))
+	await _frames(40)
+	_check(preview.text == "" and cue.text == _main.CUE_DRAG_SIGN, "dragging offers no merge",
+		"'%s' '%s'" % [preview.text, cue.text])
+	await _release(Vector2(300, 150))
+	_check(_texts() == ["3", "5"] and "√ works on one number: click it" == hint.text,
+		"√: dropping 3 on 5 combines nothing", "'%s' %s" % [hint.text, _dump()])
+
+	print("22. constant names in the entry")
+	entry = _main.get_node("HUD/WheelIndicator/TypingLabel")
+	for case in [["pi", "π"], ["tau", "τ"], ["phi", "φ"], ["PHI", "φ"], ["e", "e"]]:
+		await _reset()
+		await _move(Vector2(100, 100))
+		await _key(KEY_E, "e".unicode_at(0))
+		for ch in case[0]:
+			await _key(OS.find_keycode_from_string(ch), ch.unicode_at(0))
+		var typed: String = _main.typing_buffer
+		await _frames(2)
+		var entry_shows: bool = entry.text.begins_with(case[1])
+		await _key(KEY_ENTER)
+		await _frames(2)
+		_check(typed == case[1] and entry_shows and _texts() == [case[1]] and not _main.entry_open,
+			"E, %s shows and spawns %s" % [case[0], case[1]], "'%s' '%s' %s" % [typed, entry.text, _dump()])
+	await _reset()
+	await _type("3", Vector2.ZERO)
+	cam = _main.camera.position
+	for case in [["xyz", "I don't know 'xyz'"], ["2pi", "I don't know '2π'"], ["-phi", "I don't know '-φ'"],
+			["wasd", "I don't know 'wasd'"], ["i", "I don't know 'i'"], ["1e5", "I don't know '1e5'"]]:
+		hint.text = ""
+		await _open_entry(case[0])
+		await _key(KEY_ENTER)
+		await _frames(2)
+		_check(_texts() == ["3"] and _main.entry_open and hint.text == case[1], "%s: hint, nothing spawned" % case[0],
+			"'%s' %s" % [hint.text, _dump()])
+		await _key(KEY_ESCAPE)
+	_check(_main.camera.position == cam, "typing letters never pans", str(_main.camera.position))
+	var all_ops: Array[String] = _main.available_ops.duplicate()
+	_main.available_ops.assign(["+", "="])
+	_main.current_op_index = 0
+	for case in [["phi", "π isn't switched on"], ["e", "e isn't switched on"]]:
+		hint.text = ""
+		await _open_entry(case[0])
+		await _key(KEY_ENTER)
+		await _double_click(Vector2.ZERO)
+		_check(_texts() == ["3"] and _main.entry_open and case[1] in hint.text,
+			"%s switched off: refused on Enter and on click" % case[0], "'%s' %s" % [hint.text, _dump()])
+		await _key(KEY_ESCAPE)
+	_main.available_ops.assign(all_ops)
+
 	print("all good" if _fails == 0 else "check_sandbox: %d failed" % _fails)
 	quit(1 if _fails > 0 else 0)
 
@@ -654,7 +754,7 @@ func _type(number: String, at: Vector2) -> void:
 
 func _scroll_to(op: String) -> void:
 	var label: Label = _main.get_node("HUD/WheelIndicator/OpLabel")
-	for i in 20:
+	for i in _main.available_ops.size() + 1:
 		if label.text == op:
 			return
 		_button(_main.get_global_mouse_position(), MOUSE_BUTTON_WHEEL_DOWN, true)
